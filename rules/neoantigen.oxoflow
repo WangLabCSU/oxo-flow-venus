@@ -251,9 +251,9 @@ pvacfuse run neoantigen/{pair_id}/fuse.arriba.tsv {pair_id} "$ALLELES" \
     --read-support 5 --expn-val 0.1 -d 1000 \
     --n-threads {threads} \
     >> {log} 2>&1 && \
-cp neoantigen/{pair_id}/fuse_run/MHC_Class_I/{pair_id}.MHC_I.filtered.tsv {output[0]} || \
+{ cp neoantigen/{pair_id}/fuse_run/MHC_Class_I/{pair_id}.MHC_I.filtered.tsv {output[0]} || \
 printf 'fusion_id\tnote\\n\\tNo processable fusions from Manta SV (pvacfuse wrote no filtered.tsv)\\n' \
-    > {output[0]}
+    > {output[0]}; }
 """
 
 # Tumor-only companion: candidateSV (explicitly UNSCORED calls — Manta marks
@@ -304,9 +304,9 @@ pvacfuse run neoantigen/{pair_id}/fuse.arriba.tsv {pair_id} "$ALLELES" \
     --read-support 5 --expn-val 0.1 -d 1000 \
     --n-threads {threads} \
     >> {log} 2>&1 && \
-cp neoantigen/{pair_id}/fuse_run/MHC_Class_I/{pair_id}.MHC_I.filtered.tsv {output[0]} || \
+{ cp neoantigen/{pair_id}/fuse_run/MHC_Class_I/{pair_id}.MHC_I.filtered.tsv {output[0]} || \
 printf 'fusion_id\\tnote\\n\\tNo processable fusions from Manta candidateSV (pvacfuse wrote no filtered.tsv; candidate SVs are unscored calls)\\n' \
-    > {output[0]}
+    > {output[0]}; }
 """
 
 # ---------------------------------------------------- scRNA corroboration ---
