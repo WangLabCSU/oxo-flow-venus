@@ -25,6 +25,8 @@ memory = "32G"
 environment = { pixi = "envs/vep_perl/pixi.toml" }
 shell = """
 mkdir -p neoantigen/{pair_id} logs && \
+test -f {config.vep_plugins_dir}/Wildtype.pm && test -f {config.vep_plugins_dir}/Frameshift.pm || \
+    { echo "ERROR: vep_plugins_dir={config.vep_plugins_dir} is missing Wildtype.pm/Frameshift.pm; pVACseq requires their CSQ fields"; exit 1; }; \
 vep --input_file {input[0]} --output_file neoantigen/{pair_id}/vep_plugins.vcf --vcf --force_overwrite \
     --offline --cache --dir_cache {config.vep_perl_cache} \
     --assembly GRCh38 \
@@ -33,6 +35,7 @@ vep --input_file {input[0]} --output_file neoantigen/{pair_id}/vep_plugins.vcf -
     --dir_plugins {config.vep_plugins_dir} \
     --plugin Wildtype --plugin Frameshift \
     2> {log} && \
+if grep -qi "Failed to compile plugin" {log}; then echo "ERROR: VEP plugin compile failed (see {log})"; exit 1; fi && \
 bgzip -@ 4 -c neoantigen/{pair_id}/vep_plugins.vcf > {output[0]} && \
 tabix -f -p vcf {output[0]} && \
 rm -f neoantigen/{pair_id}/vep_plugins.vcf
