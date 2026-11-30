@@ -7,10 +7,12 @@ description = "Neoantigen module: SpecHLA typing -> VEP plugin re-annotation -> 
 # not carry, so the PASS VCF is re-annotated with standard offline VEP +
 # Wildtype/Frameshift plugins into a neoantigen-private deliverable. vep-rs
 # output remains the clinical/MAF annotation of record.
+# Runs in BOTH cohort modes (venus#31 paired completion): the re-annotation
+# is a pure function of the pair's PASS somatic VCF, which both paired and
+# tumor-only cohorts deliver.
 [[rules]]
 name = "vep_reannotate_plugins"
 description = "Offline VEP + Wildtype/Frameshift plugins for pVACseq input"
-when = "config.tumor_only == 'true'"
 input = [
     "deliver/{pair_id}.somatic.pass.vcf.gz",
     "{config.genome_fa}",
@@ -108,6 +110,12 @@ awk -F'\\t' '$0 !~ /^#/ && $3 == "gene" { \
 # *.filtered.tsv (issue #33 N7): one class-I folder holds exactly one
 # filtered report, and an explicit path fails loudly if pVACtools ever
 # changes its output naming instead of silently copying an arbitrary match.
+# Two complementary twins (tumor-only / paired) share the same output paths
+# (msi_cohort pattern): pvacseq_run (tumor-only, HLA from the tumor table,
+# no normal filter) and pvacseq_run_paired (paired, HLA from the matched
+# normal table so tumor HLA-LOH/purity cannot distort typing — decision
+# 2026-11-30 — and pvacseq's own matched-normal gating enabled). Exactly one
+# runs per pair.
 [[rules]]
 name = "pvacseq_run"
 description = "pVACseq MHC-I neoantigen prediction (MHCflurry)"
@@ -146,6 +154,59 @@ pvacseq run {input[0]} {experiment} "$ALLELES" \
 cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.filtered.tsv {output[0]}
 """
 
+# Paired twin of pvacseq_run: same output paths, complementary gate. Two
+# differences from the tumor-only rule, both required for a matched-normal
+# cohort:
+#   1. HLA typing comes from the matched NORMAL ({control}) table so tumor
+#      HLA-LOH / low-purity allele dropout cannot distort the predictor input
+#      (decision 2026-11-30).
+#   2. pvacseq's own matched-normal gating is enabled with
+#      --normal-sample-name {control} — the value MUST equal the VCF #CHROM
+#      normal column (e.g. Pt01-B), which is the same {control} wildcard.
+#      --normal-cov / --normal-vaf keep pVACtools' defaults (5 / 0.02) so the
+#      filter is the documented one, not a silent custom threshold.
+# pvacseq exits 0 after writing the filtered.tsv; the explicit cp mirrors the
+# tumor-only rule (issue #33 N7).
+[[rules]]
+name = "pvacseq_run_paired"
+description = "pVACseq MHC-I neoantigen prediction (MHCflurry, matched normal)"
+when = "config.tumor_only != 'true' && wildcard.control != ''"
+input = [
+    "neoantigen/{pair_id}/vep_plugins.vcf.gz",
+    "hla/{control}.alleles.tsv",
+]
+output = [
+    "neoantigen/{pair_id}/filtered.tsv",
+    "neoantigen/{pair_id}/alleles.txt",
+]
+log = "logs/pvacseq_{pair_id}.log"
+threads = 8
+memory = "32G"
+environment = { pixi = "envs/pvac/pixi.toml" }
+shell = """
+mkdir -p neoantigen/{pair_id} logs && \
+rm -rf neoantigen/{pair_id}/run && \
+export MHCFLURRY_DATA_DIR={config.mhcflurry_data_dir} && \
+python {config.venus_tools}/pvac_alleles.py \
+    --alleles-tsv {input[1]} --min-alleles {config.neo_min_alleles} \
+    --out {output[1]} && \
+ALLELES=$(cat {output[1]}) && \
+PURITY_ARG=""; \
+[ -n "{config.neo_tumor_purity}" ] && PURITY_ARG="--tumor-purity {config.neo_tumor_purity}"; \
+pvacseq run {input[0]} {experiment} "$ALLELES" \
+    {config.neo_predictors} neoantigen/{pair_id}/run \
+    --binding-threshold {config.neo_binding_nm} \
+    --percentile-threshold-strategy exploratory \
+    --normal-sample-name {control} \
+    --normal-cov 5 --normal-vaf 0.02 \
+    --tdna-vaf 0 --tdna-cov 0 \
+    --top-score-metric lowest \
+    --n-threads {threads} \
+    $PURITY_ARG \
+    > {log} 2>&1 && \
+cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.filtered.tsv {output[0]}
+"""
+
 # Per-patient burden report: candidates TSV + long summary + markdown, with
 # expression filter from the pair's RNA featureCounts. The RNA sample name
 # follows the venus cohort convention "{pair_id}-TR" (same key convention as
@@ -158,6 +219,13 @@ cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.filtered.tsv {output[
 # conditional inputs; the msi_cohort / msi_cohort_tumoronly
 # shared-output-path complementary-when-gate pattern). Exactly one of the
 # two rules runs per pair, so the outputs are never produced twice.
+#
+# Paired completion (venus#31, 2026-11-30): the paired twin
+# neoantigen_report_paired writes the SAME three output paths for a cohort
+# with matched normals, with --mode paired and HLA read from the matched
+# normal table (hla/{control}.alleles.tsv). Paired cohorts whose
+# run_scrna_corr is on are NOT wired in P0 (the scRNA corroboration rule is
+# tumor-only-gated); leave a paired-cohort run_scrna_corr=false.
 [[rules]]
 name = "neoantigen_report"
 description = "Neoantigen burden + QC report (expression filter)"
@@ -195,16 +263,58 @@ python {config.venus_tools}/neoantigen_report.py \
     2> {log}
 """
 
+# Paired twin of neoantigen_report: same three output paths, complementary
+# gate. --mode paired flips the summary's provenance caveat to the matched-
+# normal wording and reads HLA from the matched normal table.
+# run_scrna_corr is expected false in paired cohorts (see note above), so no
+# scrna twin is provided.
+[[rules]]
+name = "neoantigen_report_paired"
+description = "Neoantigen burden + QC report (paired cohort, expression filter)"
+when = "config.tumor_only != 'true' && config.run_scrna_corr != 'true'"
+input = [
+    "neoantigen/{pair_id}/filtered.tsv",
+    "hla/{control}.alleles.tsv",
+    "neoantigen/{pair_id}/alleles.txt",
+    "rna/counts/{pair_id}-TR.featurecounts.txt",
+    "ref/gene_symbols.tsv",
+]
+output = [
+    "neoantigen/{pair_id}.candidates.tsv",
+    "neoantigen/{pair_id}.summary.tsv",
+    "neoantigen/{pair_id}.report.md",
+]
+log = "logs/neoantigen_report_{pair_id}.log"
+threads = 2
+memory = "8G"
+environment = { pixi = "envs/qc/pixi.toml" }
+shell = """
+python {config.venus_tools}/neoantigen_report.py \
+    --pvac-tsv {input[0]} \
+    --hla-tsv {input[1]} \
+    --usable-alleles {input[2]} \
+    --counts {input[3]} \
+    --gene-map {input[4]} \
+    --patient {pair_id} \
+    --mode paired \
+    --predictors '{config.neo_predictors}' \
+    --strong-nm {config.neo_binding_nm} \
+    --out-candidates {output[0]} \
+    --out-summary {output[1]} \
+    --out-md {output[2]} \
+    2> {log}
+"""
+
 # pVACfuse on the Manta SV deliverable (venus#31 P1 item 1). Manta's BND
 # records are converted to Arriba format by scripts/manta_to_arriba.py
 # (declared input, same scripts-as-inputs pattern as clinical.oxoflow), then
 # fed to pvacfuse (same envs/pvac as pvacseq: pvactools 7.1.5 + MHCflurry).
-# Complementary when-gates mirror sv.oxoflow: the PAIRED deliverable
-# (deliver/{pair_id}.sv.vcf.gz, PASS-only) for cohorts with normals, the
-# tumor-only candidateSV for tumor-only cohorts — exactly one of the two
-# rules can run per pair. Candidate SVs are explicitly UNSCORED calls: the
-# tumor-only fusion TSV is written to a distinct filename (...fuse.candidate
-# .filtered.tsv) so it is never confused with the PASS-scored one.
+# Complementary when-gates mirror sv.oxoflow and are CONTROL-based (mode-
+# independent): the PAIRED deliverable (deliver/{pair_id}.sv.vcf.gz,
+# PASS-only) for pairs with a matched normal, the tumor-only candidateSV for
+# pairs without — exactly one of the two rules can run per pair (tumor-only
+# fusion TSV written to a distinct filename ...fuse.candidate.filtered.tsv
+# so it is never confused with the PASS-scored one).
 # pvacfuse with zero processable fusions exits 0 WITHOUT writing a
 # filtered.tsv — the `||` fallback then writes an honest header-only TSV.
 # The cp names the pVACtools 7.x report explicitly
@@ -214,12 +324,12 @@ python {config.venus_tools}/neoantigen_report.py \
 [[rules]]
 name = "pvacfuse_run_paired"
 description = "pVACfuse MHC-I fusion neoantigen prediction from Manta SV (paired)"
-when = "config.tumor_only == 'true' && wildcard.control != ''"
+when = "wildcard.control != ''"
 input = [
     "deliver/{pair_id}.sv.vcf.gz",
     "{config.gencode_gtf}",
     "{config.genome_fa}",
-    "hla/{experiment}.alleles.tsv",
+    "hla/{control}.alleles.tsv",
     "{config.venus_tools}/manta_to_arriba.py",
     "{config.venus_tools}/pvac_alleles.py",
 ]
@@ -267,7 +377,7 @@ printf 'fusion_id\tnote\\n\\tNo processable fusions from Manta SV (pvacfuse wrot
 [[rules]]
 name = "pvacfuse_run_tumoronly"
 description = "pVACfuse MHC-I fusion neoantigen prediction from Manta candidateSV (tumor-only)"
-when = "config.tumor_only == 'true' && wildcard.control == ''"
+when = "wildcard.control == ''"
 input = [
     "deliver/{pair_id}.sv.candidate.vcf.gz",
     "{config.gencode_gtf}",
@@ -411,16 +521,17 @@ python {config.venus_tools}/neoantigen_report.py \
 # deliverables, and the honest reading depends on cohort mode. In a
 # tumor-only cohort the MSI table is the header-only companion (MSI needs a
 # matched normal), so every MSI cell renders the explicit sentinel
-# "not_available" -- never a silent blank; in a paired cohort the neoantigen
-# side is the header-only one (the neoantigen module is tumor-only-gated,
-# venus#31). Both shapes are disclosed in the markdown page.
+# "not_available" -- never a silent blank; in a paired cohort the MSI table
+# is real and the neoantigen side is real too (paired completion,
+# 2026-11-30). The join rule therefore runs in BOTH modes; the header-only
+# case is still handled (both sides can be empty) and both shapes are
+# disclosed in the markdown page.
 #
 # Environment: envs/report (stdlib-only script) - same env as the report
 # module's collectors; no new env, no new lock gap.
 [[rules]]
 name = "msi_frameshift_page"
 description = "Cohort MSI-H x frameshift-neoantigen join table + markdown page"
-when = "config.tumor_only == 'true'"
 input = [
     "report/neoantigen_cohort.tsv",
     "report/msi_cohort.tsv",
