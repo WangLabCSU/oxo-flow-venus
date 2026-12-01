@@ -230,10 +230,11 @@ python {config.venus_tools}/cohort_tables.py \
     2> logs/cohort_tables.log
 """
 
-# Final clinical report (Markdown + HTML), methods from actual execution.
-# Interpretation is rule-based (computed from the cohort table by
-# clinical_report.py); cohort-specific narrative comes from
-# notes/interpretation.md (a tracked source file, not a rule product).
+# Cohort neoantigen burden table (venus#31). Works in BOTH cohort modes
+# (paired completion): the per-pair neoantigen summaries are now produced in
+# tumor-only (neoantigen_report / neoantigen_report_scrna) AND paired
+# (neoantigen_report_paired / neoantigen_report_scrna_paired) cohorts, so one
+# collector serves both. An empty expansion simply leaves a header-only table.
 [[rules]]
 name = "neoantigen_cohort"
 description = "Collect per-sample neoantigen burden metrics into a cohort table"
@@ -246,7 +247,6 @@ protected_output = ["report/neoantigen_cohort.tsv"]
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
-when = "config.tumor_only == 'true'"
 shell = """
 mkdir -p report logs && \
 python {config.venus_tools}/collect_neoantigen.py \
@@ -256,28 +256,8 @@ python {config.venus_tools}/collect_neoantigen.py \
 """
 
 [[rules]]
-name = "neoantigen_cohort_paired"
-description = "Write header-only neoantigen cohort table (paired cohort: no summaries)"
-input = []
-output = ["report/neoantigen_cohort.tsv"]
-# Keep: same shared output path as neoantigen_cohort — report-facing.
-protected_output = ["report/neoantigen_cohort.tsv"]
-threads = 2
-memory = "4G"
-environment = { pixi = "envs/report/pixi.toml" }
-when = "config.tumor_only != 'true'"
-shell = """
-mkdir -p report logs && \
-printf 'sample\thla_alleles_typed\thla_alleles_predictor_usable\tcandidates_reported\tunique_candidates\tburden_strong_500nM\tburden_highaff_100nM\texpr_tpm_pass\tframeshift_neoantigens\tpredictors\tpredictors_note\n' \
-    > report/neoantigen_cohort.tsv && \
-printf '[neoantigen_cohort_paired] paired cohort: neoantigen module is tumor-only-gated (venus#31)\n' \
-    > logs/neoantigen_cohort.log
-"""
-
-[[rules]]
 name = "icb_linkage_page"
 description = "Patient-level ICB cross-evidence page: TMB x MSI x neoantigen burden"
-when = "config.tumor_only == 'true'"
 input = [
     "report/cohort_summary.tsv",
     "report/msi_cohort.tsv",
