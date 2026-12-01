@@ -22,3 +22,7 @@ envs/*/.pixi/
 
 __pycache__/
 *.pyc
+
+# Cohort-specific CNVkit reference .cnn materialized into the workdir
+# (see config.cnv_reference); not shipped by the repo.
+resources/cnvkit_reference_gc/

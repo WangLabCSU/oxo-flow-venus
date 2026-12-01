@@ -9,7 +9,8 @@ per-sample files and never reached venus_clinical_report.md).
 
 Missing metric rows become honest empty cells (never silently dropped);
 the ``predictors`` / ``predictors_note`` rows carry the MHC-I/MHC-II
-predictor provenance (MHC-II is license-gated and absent in P0).
+predictor provenance (MHC-II = MHCnuggetsII + MixMHC2pred, both free/open;
+absent/not_produced rows stay explicit, never blank).
 
 Usage:
   collect_neoantigen.py --inputs neoantigen/GC01.summary.tsv ... \
@@ -30,6 +31,12 @@ COLUMNS = [
     "burden_highaff_100nM",
     "expr_tpm_pass",
     "frameshift_neoantigens",
+    "class2_hla_chains_typed",
+    "class2_candidates_reported",
+    "class2_unique_candidates",
+    "class2_burden_strong_500nM",
+    "class2_burden_highaff_100nM",
+    "class2_frameshift_neoantigens",
     "predictors",
     "predictors_note",
 ]

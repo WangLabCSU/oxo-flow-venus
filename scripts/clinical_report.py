@@ -292,11 +292,13 @@ def msi_notes(rows: list[dict[str, str]]) -> str:
 # The suite takes the tumor BAM only; its internal CNVkit step is tumor-only
 # against a prebuilt normal reference from the AA data repo.
 NEOANTIGEN_NOTE = (
-    "MHC-I neoantigen burden per sample (pVACseq + MHCflurry, tumor-only "
-    "mode). Strong binder: IC50 <= 500 nM; high-affinity: <= 100 nM. "
-    "Expression filter: source-gene bulk-RNA TPM >= 1. MHC-II "
-    "(NetMHCIIpan/MixMHC2pred) requires a separate DTU academic license "
-    "and is not run in P0 - see predictors_note per sample.")
+    "Neoantigen burden per sample (pVACseq; MHC-I = MHCflurry, MHC-II = "
+    "MHCnuggetsII + MixMHC2pred, both free/open - no DTU license). "
+    "Strong binder: IC50 <= 500 nM; high-affinity: <= 100 nM. Expression "
+    "filter: source-gene bulk-RNA TPM >= 1. class2_* columns are the MHC-II "
+    "channel; a sample with no class-II allele typed (or no class-II binding "
+    "surviving the filter) reports class2 rows as 0/blank - see "
+    "predictors_note per sample for the explicit not_produced wording.")
 NEOANTIGEN_NOT_RUN = (
     "_Neoantigen calling did not run for this cohort (requires tumor-only "
     "WGS plus bulk RNA for the expression filter)._\n")
@@ -486,7 +488,8 @@ def main() -> int:
             only=["sample", "ecDNA_count"]))
 
     if args.neoantigen_cohort:
-        parts.append("## Neoantigen burden (MHC-I, pVACseq + MHCflurry)\n")
+        parts.append("## Neoantigen burden (MHC-I MHCflurry + MHC-II "
+                     "MHCnuggetsII/MixMHC2pred, pVACseq)\n")
         if not read_tsv(args.neoantigen_cohort):
             parts.append(NEOANTIGEN_NOT_RUN + "\n")
         else:
@@ -497,7 +500,10 @@ def main() -> int:
                       "hla_alleles_predictor_usable", "candidates_reported",
                       "unique_candidates", "burden_strong_500nM",
                       "burden_highaff_100nM", "expr_tpm_pass",
-                      "frameshift_neoantigens", "predictors",
+                      "frameshift_neoantigens", "class2_hla_chains_typed",
+                      "class2_unique_candidates", "class2_burden_strong_500nM",
+                      "class2_burden_highaff_100nM",
+                      "class2_frameshift_neoantigens", "predictors",
                       "predictors_note"]))
 
     if args.msi:

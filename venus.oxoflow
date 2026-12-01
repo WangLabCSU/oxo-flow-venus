@@ -172,11 +172,25 @@ oncokb_token_file = ""
 # Tumor purity stays unset in the tumor-only organoid cohort: pvactools then
 # estimates purity directly from the variant VAFs (no ASCAT matched-normal
 # estimate available). --tumor-ploidy does not exist in pvactools 7.x.
+# MHC-II channel (decision 2026-12-01): pvacseq runs BOTH classes in one pass —
+# MHCflurry (MHC-I) + MHCnuggetsII + MixMHC2pred (MHC-II). Both class-II
+# predictors are free/open (no DTU academic-license application); MixMHC2pred
+# is the v2.0.2 binary in mixmhc2pred_dir. neo_predictors stays the class-I-only
+# list for the pVACfuse rules and for the report's MHC-I provenance string;
+# neo_predictors_seq is what pvacseq consumes (class-II-inclusive).
 neo_predictors = "MHCflurry"
+neo_predictors_seq = "MHCflurry MHCnuggetsII MixMHC2pred"
+neo_class_ii_epitope_len = 15
 neo_binding_nm = 500
 neo_min_alleles = 2
 neo_tumor_purity = ""
 mhcflurry_data_dir = "/home/data/reference/mhcflurry_data"
+# MixMHC2pred v2.0.2 (free for all use) — predict() resolves the literal
+# binary "MixMHC2pred_unix" from PATH; on the pvac PATH line below.
+mixmhc2pred_dir = "/home/data/reference/MixMHC2pred-2.0"
+# The pvac pixi env's own bin dir: MHCnuggets II's predict() shells out to the
+# literal command "python", which must resolve to the pvac env interpreter.
+pvac_env_bin = "envs/pvac/.pixi/envs/default/bin"
 vep_plugins_dir = "/home/data/reference/vep_plugins"
 # Standard (Perl) VEP cache for the neoantigen re-annotation rule. The
 # pipeline's primary cache (vep_cache_dir) is a vep-rs JSON cache that Perl

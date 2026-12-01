@@ -118,7 +118,7 @@ awk -F'\\t' '$0 !~ /^#/ && $3 == "gene" { \
 # runs per pair.
 [[rules]]
 name = "pvacseq_run"
-description = "pVACseq MHC-I neoantigen prediction (MHCflurry)"
+description = "pVACseq neoantigen prediction (MHC-I MHCflurry + MHC-II MHCnuggetsII/MixMHC2pred)"
 when = "config.tumor_only == 'true'"
 input = [
     "neoantigen/{pair_id}/vep_plugins.vcf.gz",
@@ -127,6 +127,7 @@ input = [
 output = [
     "neoantigen/{pair_id}/filtered.tsv",
     "neoantigen/{pair_id}/alleles.txt",
+    "neoantigen/{pair_id}/filtered.class2.tsv",
 ]
 log = "logs/pvacseq_{pair_id}.log"
 threads = 8
@@ -136,22 +137,26 @@ shell = """
 mkdir -p neoantigen/{pair_id} logs && \
 rm -rf neoantigen/{pair_id}/run && \
 export MHCFLURRY_DATA_DIR={config.mhcflurry_data_dir} && \
+export PATH={config.mixmhc2pred_dir}:{config.pvac_env_bin}:$PATH && \
 python {config.venus_tools}/pvac_alleles.py \
     --alleles-tsv {input[1]} --min-alleles {config.neo_min_alleles} \
+    --class-ii-alleles \
     --out {output[1]} && \
 ALLELES=$(cat {output[1]}) && \
 PURITY_ARG=""; \
 [ -n "{config.neo_tumor_purity}" ] && PURITY_ARG="--tumor-purity {config.neo_tumor_purity}"; \
 pvacseq run {input[0]} {experiment} "$ALLELES" \
-    {config.neo_predictors} neoantigen/{pair_id}/run \
+    {config.neo_predictors_seq} neoantigen/{pair_id}/run \
     --binding-threshold {config.neo_binding_nm} \
     --percentile-threshold-strategy exploratory \
+    --class-ii-epitope-length {config.neo_class_ii_epitope_len} \
     --tdna-vaf 0 --tdna-cov 0 \
     --top-score-metric lowest \
     --n-threads {threads} \
     $PURITY_ARG \
     > {log} 2>&1 && \
-cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.filtered.tsv {output[0]}
+cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.filtered.tsv {output[0]} && \
+cp neoantigen/{pair_id}/run/MHC_Class_II/{experiment}.MHC_II.filtered.tsv {output[2]} 2>/dev/null || : > {output[2]}
 """
 
 # Paired twin of pvacseq_run: same output paths, complementary gate. Two
@@ -169,7 +174,7 @@ cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.filtered.tsv {output[
 # tumor-only rule (issue #33 N7).
 [[rules]]
 name = "pvacseq_run_paired"
-description = "pVACseq MHC-I neoantigen prediction (MHCflurry, matched normal)"
+description = "pVACseq neoantigen prediction (MHC-I MHCflurry + MHC-II MHCnuggetsII/MixMHC2pred, matched normal)"
 when = "config.tumor_only != 'true' && wildcard.control != ''"
 input = [
     "neoantigen/{pair_id}/vep_plugins.vcf.gz",
@@ -178,6 +183,7 @@ input = [
 output = [
     "neoantigen/{pair_id}/filtered.tsv",
     "neoantigen/{pair_id}/alleles.txt",
+    "neoantigen/{pair_id}/filtered.class2.tsv",
 ]
 log = "logs/pvacseq_{pair_id}.log"
 threads = 8
@@ -187,16 +193,19 @@ shell = """
 mkdir -p neoantigen/{pair_id} logs && \
 rm -rf neoantigen/{pair_id}/run && \
 export MHCFLURRY_DATA_DIR={config.mhcflurry_data_dir} && \
+export PATH={config.mixmhc2pred_dir}:{config.pvac_env_bin}:$PATH && \
 python {config.venus_tools}/pvac_alleles.py \
     --alleles-tsv {input[1]} --min-alleles {config.neo_min_alleles} \
+    --class-ii-alleles \
     --out {output[1]} && \
 ALLELES=$(cat {output[1]}) && \
 PURITY_ARG=""; \
 [ -n "{config.neo_tumor_purity}" ] && PURITY_ARG="--tumor-purity {config.neo_tumor_purity}"; \
 pvacseq run {input[0]} {experiment} "$ALLELES" \
-    {config.neo_predictors} neoantigen/{pair_id}/run \
+    {config.neo_predictors_seq} neoantigen/{pair_id}/run \
     --binding-threshold {config.neo_binding_nm} \
     --percentile-threshold-strategy exploratory \
+    --class-ii-epitope-length {config.neo_class_ii_epitope_len} \
     --normal-sample-name {control} \
     --normal-cov 5 --normal-vaf 0.02 \
     --tdna-vaf 0 --tdna-cov 0 \
@@ -204,7 +213,8 @@ pvacseq run {input[0]} {experiment} "$ALLELES" \
     --n-threads {threads} \
     $PURITY_ARG \
     > {log} 2>&1 && \
-cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.filtered.tsv {output[0]}
+cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.filtered.tsv {output[0]} && \
+cp neoantigen/{pair_id}/run/MHC_Class_II/{experiment}.MHC_II.filtered.tsv {output[2]} 2>/dev/null || : > {output[2]}
 """
 
 # Per-patient burden report: candidates TSV + long summary + markdown, with
@@ -232,6 +242,7 @@ description = "Neoantigen burden + QC report (expression filter)"
 when = "config.tumor_only == 'true' && config.run_scrna_corr != 'true'"
 input = [
     "neoantigen/{pair_id}/filtered.tsv",
+    "neoantigen/{pair_id}/filtered.class2.tsv",
     "hla/{experiment}.alleles.tsv",
     "neoantigen/{pair_id}/alleles.txt",
     "rna/counts/{pair_id}-TR.featurecounts.txt",
@@ -249,10 +260,11 @@ environment = { pixi = "envs/qc/pixi.toml" }
 shell = """
 python {config.venus_tools}/neoantigen_report.py \
     --pvac-tsv {input[0]} \
-    --hla-tsv {input[1]} \
-    --usable-alleles {input[2]} \
-    --counts {input[3]} \
-    --gene-map {input[4]} \
+    --pvac-tsv-class2 {input[1]} \
+    --hla-tsv {input[2]} \
+    --usable-alleles {input[3]} \
+    --counts {input[4]} \
+    --gene-map {input[5]} \
     --patient {pair_id} \
     --mode tumor_only \
     --predictors '{config.neo_predictors}' \
@@ -274,6 +286,7 @@ description = "Neoantigen burden + QC report (paired cohort, expression filter)"
 when = "config.tumor_only != 'true' && config.run_scrna_corr != 'true'"
 input = [
     "neoantigen/{pair_id}/filtered.tsv",
+    "neoantigen/{pair_id}/filtered.class2.tsv",
     "hla/{control}.alleles.tsv",
     "neoantigen/{pair_id}/alleles.txt",
     "rna/counts/{pair_id}-TR.featurecounts.txt",
@@ -291,10 +304,11 @@ environment = { pixi = "envs/qc/pixi.toml" }
 shell = """
 python {config.venus_tools}/neoantigen_report.py \
     --pvac-tsv {input[0]} \
-    --hla-tsv {input[1]} \
-    --usable-alleles {input[2]} \
-    --counts {input[3]} \
-    --gene-map {input[4]} \
+    --pvac-tsv-class2 {input[1]} \
+    --hla-tsv {input[2]} \
+    --usable-alleles {input[3]} \
+    --counts {input[4]} \
+    --gene-map {input[5]} \
     --patient {pair_id} \
     --mode paired \
     --predictors '{config.neo_predictors}' \
@@ -477,6 +491,7 @@ description = "Neoantigen burden + QC report (expression filter + scRNA corrobor
 when = "config.tumor_only == 'true' && config.run_scrna_corr == 'true'"
 input = [
     "neoantigen/{pair_id}/filtered.tsv",
+    "neoantigen/{pair_id}/filtered.class2.tsv",
     "hla/{experiment}.alleles.tsv",
     "neoantigen/{pair_id}/alleles.txt",
     "rna/counts/{pair_id}-TR.featurecounts.txt",
@@ -495,11 +510,12 @@ environment = { pixi = "envs/qc/pixi.toml" }
 shell = """
 python {config.venus_tools}/neoantigen_report.py \
     --pvac-tsv {input[0]} \
-    --hla-tsv {input[1]} \
-    --usable-alleles {input[2]} \
-    --counts {input[3]} \
-    --gene-map {input[4]} \
-    --scrna-corr {input[5]} \
+    --pvac-tsv-class2 {input[1]} \
+    --hla-tsv {input[2]} \
+    --usable-alleles {input[3]} \
+    --counts {input[4]} \
+    --gene-map {input[5]} \
+    --scrna-corr {input[6]} \
     --patient {pair_id} \
     --mode tumor_only \
     --predictors '{config.neo_predictors}' \
