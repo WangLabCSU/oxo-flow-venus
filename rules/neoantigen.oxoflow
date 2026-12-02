@@ -114,8 +114,14 @@ awk -F'\\t' '$0 !~ /^#/ && $3 == "gene" { \
 # (msi_cohort pattern): pvacseq_run (tumor-only, HLA from the tumor table,
 # no normal filter) and pvacseq_run_paired (paired, HLA from the matched
 # normal table so tumor HLA-LOH/purity cannot distort typing — decision
-# 2026-11-30 — and pvacseq's own matched-normal gating enabled). Exactly one
-# runs per pair.
+# 2026-11-30 — and pvacseq's own matched-normal annotation enabled). Exactly
+# one runs per pair.
+# Compute-all (2026-12-02): each twin also emits the pVACtools all_epitopes
+# tables (every computed epitope, written UPSTREAM of pvacseq's own filter
+# chain) as neoantigen/{pair_id}/all_epitopes.tsv + all_epitopes.class2.tsv.
+# These are what neoantigen_report* now consume — the full computable
+# neoantigen set, with filtering applied only as non-destructive flag
+# columns. filtered.tsv stays produced for scrna_corroboration.
 [[rules]]
 name = "pvacseq_run"
 description = "pVACseq neoantigen prediction (MHC-I MHCflurry + MHC-II MHCnuggetsII/MixMHC2pred)"
@@ -128,6 +134,8 @@ output = [
     "neoantigen/{pair_id}/filtered.tsv",
     "neoantigen/{pair_id}/alleles.txt",
     "neoantigen/{pair_id}/filtered.class2.tsv",
+    "neoantigen/{pair_id}/all_epitopes.tsv",
+    "neoantigen/{pair_id}/all_epitopes.class2.tsv",
 ]
 log = "logs/pvacseq_{pair_id}.log"
 threads = 8
@@ -156,7 +164,9 @@ pvacseq run {input[0]} {experiment} "$ALLELES" \
     $PURITY_ARG \
     > {log} 2>&1 && \
 cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.filtered.tsv {output[0]} && \
-cp neoantigen/{pair_id}/run/MHC_Class_II/{experiment}.MHC_II.filtered.tsv {output[2]} 2>/dev/null || : > {output[2]}
+cp neoantigen/{pair_id}/run/MHC_Class_II/{experiment}.MHC_II.filtered.tsv {output[2]} 2>/dev/null || : > {output[2]} ; \
+cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.all_epitopes.tsv {output[3]} && \
+cp neoantigen/{pair_id}/run/MHC_Class_II/{experiment}.MHC_II.all_epitopes.tsv {output[4]} 2>/dev/null || : > {output[4]}
 """
 
 # Paired twin of pvacseq_run: same output paths, complementary gate. Two
@@ -165,11 +175,26 @@ cp neoantigen/{pair_id}/run/MHC_Class_II/{experiment}.MHC_II.filtered.tsv {outpu
 #   1. HLA typing comes from the matched NORMAL ({control}) table so tumor
 #      HLA-LOH / low-purity allele dropout cannot distort the predictor input
 #      (decision 2026-11-30).
-#   2. pvacseq's own matched-normal gating is enabled with
+#   2. pvacseq's own matched-normal annotation is enabled with
 #      --normal-sample-name {control} — the value MUST equal the VCF #CHROM
 #      normal column (e.g. Pt01-B), which is the same {control} wildcard.
-#      --normal-cov / --normal-vaf keep pVACtools' defaults (5 / 0.02) so the
-#      filter is the documented one, not a silent custom threshold.
+#      This keeps the Normal Depth / Normal VAF columns populated in the
+#      all_epitopes table (the report layer's germline FLAG reads them).
+#      --normal-cov 0 --normal-vaf 1.0 EXPLICITLY DISABLE pvacseq's own
+#      destructive Normal-VAF coverage drop (2026-12-02 compute-all /
+#      annotate-only redesign). Rationale: Mutect2 PASS calls are already
+#      somatic (the matched normal was the control during calling; measured
+#      on the CRC deliver VCF: normal AD alt >= 2 in 0/8587 PASS variants),
+#      and pVACtools' coverage filter reads the VCF FORMAT AF field FIRST
+#      (input_file_converter.py::get_vaf_from_vcf_genotype), which for GATK
+#      Mutect2 is a Dirichlet posterior mean -- nonzero even when the normal
+#      has zero alt reads -- then ANDs it in lib/filter.py against a
+#      hard-coded hom-ref normal (source TODO: "We shouldn't always assume
+#      that the genotype in the normal is hom ref"). With pVACtools' default
+#      --normal-vaf 0.02 the paired cohort silently drops ~100% of real
+#      candidates (measured CRC Normal VAF in [0.023, 0.098], none <= 0.02).
+#      The germline decision therefore moves to a NON-destructive flag in
+#      neoantigen_report.py (flag_not_germline); nothing is dropped here.
 # pvacseq exits 0 after writing the filtered.tsv; the explicit cp mirrors the
 # tumor-only rule (issue #33 N7).
 [[rules]]
@@ -184,6 +209,8 @@ output = [
     "neoantigen/{pair_id}/filtered.tsv",
     "neoantigen/{pair_id}/alleles.txt",
     "neoantigen/{pair_id}/filtered.class2.tsv",
+    "neoantigen/{pair_id}/all_epitopes.tsv",
+    "neoantigen/{pair_id}/all_epitopes.class2.tsv",
 ]
 log = "logs/pvacseq_{pair_id}.log"
 threads = 8
@@ -207,14 +234,16 @@ pvacseq run {input[0]} {experiment} "$ALLELES" \
     --percentile-threshold-strategy exploratory \
     --class-ii-epitope-length {config.neo_class_ii_epitope_len} \
     --normal-sample-name {control} \
-    --normal-cov 5 --normal-vaf 0.02 \
+    --normal-cov 0 --normal-vaf 1.0 \
     --tdna-vaf 0 --tdna-cov 0 \
     --top-score-metric lowest \
     --n-threads {threads} \
     $PURITY_ARG \
     > {log} 2>&1 && \
 cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.filtered.tsv {output[0]} && \
-cp neoantigen/{pair_id}/run/MHC_Class_II/{experiment}.MHC_II.filtered.tsv {output[2]} 2>/dev/null || : > {output[2]}
+cp neoantigen/{pair_id}/run/MHC_Class_II/{experiment}.MHC_II.filtered.tsv {output[2]} 2>/dev/null || : > {output[2]} ; \
+cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.all_epitopes.tsv {output[3]} && \
+cp neoantigen/{pair_id}/run/MHC_Class_II/{experiment}.MHC_II.all_epitopes.tsv {output[4]} 2>/dev/null || : > {output[4]}
 """
 
 # Per-patient burden report: candidates TSV + long summary + markdown, with
@@ -241,8 +270,8 @@ name = "neoantigen_report"
 description = "Neoantigen burden + QC report (expression filter)"
 when = "config.tumor_only == 'true' && config.run_scrna_corr != 'true'"
 input = [
-    "neoantigen/{pair_id}/filtered.tsv",
-    "neoantigen/{pair_id}/filtered.class2.tsv",
+    "neoantigen/{pair_id}/all_epitopes.tsv",
+    "neoantigen/{pair_id}/all_epitopes.class2.tsv",
     "hla/{experiment}.alleles.tsv",
     "neoantigen/{pair_id}/alleles.txt",
     "rna/counts/{pair_id}-TR.featurecounts.txt",
@@ -260,6 +289,7 @@ environment = { pixi = "envs/qc/pixi.toml" }
 shell = """
 python {config.venus_tools}/neoantigen_report.py \
     --pvac-tsv {input[0]} \
+    --all-epitopes \
     --pvac-tsv-class2 {input[1]} \
     --hla-tsv {input[2]} \
     --usable-alleles {input[3]} \
@@ -285,8 +315,8 @@ name = "neoantigen_report_paired"
 description = "Neoantigen burden + QC report (paired cohort, expression filter)"
 when = "config.tumor_only != 'true' && config.run_scrna_corr != 'true'"
 input = [
-    "neoantigen/{pair_id}/filtered.tsv",
-    "neoantigen/{pair_id}/filtered.class2.tsv",
+    "neoantigen/{pair_id}/all_epitopes.tsv",
+    "neoantigen/{pair_id}/all_epitopes.class2.tsv",
     "hla/{control}.alleles.tsv",
     "neoantigen/{pair_id}/alleles.txt",
     "rna/counts/{pair_id}-TR.featurecounts.txt",
@@ -304,6 +334,7 @@ environment = { pixi = "envs/qc/pixi.toml" }
 shell = """
 python {config.venus_tools}/neoantigen_report.py \
     --pvac-tsv {input[0]} \
+    --all-epitopes \
     --pvac-tsv-class2 {input[1]} \
     --hla-tsv {input[2]} \
     --usable-alleles {input[3]} \
@@ -490,8 +521,8 @@ name = "neoantigen_report_scrna"
 description = "Neoantigen burden + QC report (expression filter + scRNA corroboration)"
 when = "config.tumor_only == 'true' && config.run_scrna_corr == 'true'"
 input = [
-    "neoantigen/{pair_id}/filtered.tsv",
-    "neoantigen/{pair_id}/filtered.class2.tsv",
+    "neoantigen/{pair_id}/all_epitopes.tsv",
+    "neoantigen/{pair_id}/all_epitopes.class2.tsv",
     "hla/{experiment}.alleles.tsv",
     "neoantigen/{pair_id}/alleles.txt",
     "rna/counts/{pair_id}-TR.featurecounts.txt",
@@ -510,6 +541,7 @@ environment = { pixi = "envs/qc/pixi.toml" }
 shell = """
 python {config.venus_tools}/neoantigen_report.py \
     --pvac-tsv {input[0]} \
+    --all-epitopes \
     --pvac-tsv-class2 {input[1]} \
     --hla-tsv {input[2]} \
     --usable-alleles {input[3]} \

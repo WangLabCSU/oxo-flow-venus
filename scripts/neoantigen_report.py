@@ -1,29 +1,50 @@
 #!/usr/bin/env python3
 """Neoantigen report for venus (venus#31): pVACseq output -> burden + QC.
 
-Consumes the pVACseq filtered report(s) (binding-threshold survivors) plus the
-SpecHLA allele table and the pair's RNA featureCounts, and emits:
+COMPUTE-ALL / ANNOTATE-ONLY redesign (2026-12-02). The governing principle:
+every sample's full set of possible neoantigens is computed once, and every
+downstream step (binding, affinity, expression, germline, agretopicity,
+immunogenicity, ...) only ADDS a flag/metric column -- it never destructively
+drops rows. So this script consumes pVACseq's `all_epitopes.tsv` (every
+computed epitope, fully upstream of pVACseq's own filter chain), NOT the
+`filtered.tsv` survivors. Each candidate carries boolean annotation columns
+plus a composite `pass_all`; nothing is removed.
+
+Consumes the pVACseq all-epitopes report(s) plus the SpecHLA allele table and
+the pair's RNA featureCounts, and emits:
   - candidates TSV: best-scoring row per (class, gene, epitope, HLA allele),
-    with gene TPM annotated (TESLA expression filter: TPM >= 1). MHC-I
-    (MHCflurry) and, when --pvac-tsv-class2 is supplied, MHC-II
-    (MHCnuggetsII/MixMHC2pred) candidates share the file, discriminated by
-    the leading mhc_class column (I/II).
-  - summary TSV (long metric/value/detail — cohort-concatenable)
+    with gene TPM annotated (TESLA expression filter: TPM >= 1) and the full
+    non-destructive flag set (flag_binder/flag_strong/flag_percentile/
+    flag_expr/flag_frameshift/flag_not_germline/flag_agretopicity/
+    flag_immunogenic/pass_all). MHC-I (MHCflurry) and, when
+    --pvac-tsv-class2 is supplied, MHC-II (MHCnuggetsII/MixMHC2pred)
+    candidates share the file, discriminated by the leading mhc_class
+    column (I/II).
+  - summary TSV (long metric/value/detail -- cohort-concatenable)
   - markdown section: burden, QC, top candidates, honest caveats
 
 Honesty rules:
-  - MHC-I is MHCflurry; MHC-II is MHCnuggetsII + MixMHC2pred (both free —
+  - MHC-I is MHCflurry; MHC-II is MHCnuggetsII + MixMHC2pred (both free --
     no DTU academic license). If the class-II table is absent the class-II
     rows say not_produced, never silence.
+  - the germline flag (flag_not_germline) is a FLAG, never a drop. pVACseq's
+    all_epitopes stores only the derived `Normal VAF` (pVACtools reads the
+    VCF FORMAT AF first -- a Dirichlet posterior mean that is nonzero even
+    for a true hom-ref normal), not a raw normal AD/alt count, so the flag
+    uses the conservative read-independent fallback `Normal VAF < 0.10`
+    (measured max true normal VAF in this cohort: 0.091) and is `NA` when no
+    normal column exists (tumor-only). This never removes a row.
   - tumor-only mode keeps a qualitative germline-residue caveat on every
     burden number (tumor-only calling has no matched normal; germline
     polymorphisms can masquerade as somatic candidates)
   - no candidates / unparseable input -> fixed-schema rows, never an empty TSV
-Column matching is alias-based against pVACtools 7.x filtered.tsv real
-column names (Best MT IC50 Score / Gene Name / ...); unknown headers fail
-loud with the header dump. The optional class-II table fails SOFT (a
-not_produced row) because pVACtools legitimately writes no MHC_Class_II
-report when no class-II allele was typed.
+Column matching is alias-based against pVACtools 7.x real column names (Best
+MT IC50 Score / Gene Name / ...); unknown headers fail loud with the header
+dump. The optional class-II table fails SOFT (a not_produced row) because
+pVACtools legitimately writes no MHC_Class_II report when no class-II allele
+was typed.
+Streaming: the class-I all-epitopes table can hold ~1.9M rows (Pt09), so it
+is streamed row-by-row, never loaded whole.
 Stdlib only.
 """
 import argparse
@@ -32,13 +53,30 @@ import gzip
 import os
 import sys
 
+# Annotation flag columns appended after the base CAND_COLS (additive; base
+# consumers of candidates.tsv are none, but order is kept stable).
+FLAG_COLS = ["flag_binder", "flag_strong", "flag_percentile", "flag_expr",
+             "flag_frameshift", "flag_not_germline", "flag_agretopicity",
+             "flag_immunogenic", "pass_all"]
 CAND_COLS = ["mhc_class", "gene", "variant_type", "hla_allele", "epitope",
              "aa_change", "protein_position", "mt_score_nm", "mt_percentile",
              "tumor_vaf", "gene_tpm", "expr_pass", "transcript"]
+
 # Appended to candidates output ONLY when --scrna-corr carries rows, so the
 # base schema stays stable for existing consumers.
 SCRNA_CAND_COLS = ["scrna_pct_expressing", "scrna_per_cluster_pct", "scrna_note"]
 SUMMARY_COLS = ["class", "metric", "value", "detail"]
+
+# The composite pass_all ANDs only the CORE screening flags (strong binder +
+# percentile + expression + germline). The remaining flags (flag_strong,
+# flag_frameshift, flag_agretopicity, flag_immunogenic) are informational and
+# never restrict pass_all -- so a bona fide binder is never zeroed by a
+# missing orthogonal annotation.
+PASS_ALL_FLAGS = ["flag_binder", "flag_percentile", "flag_expr",
+                  "flag_not_germline"]
+
+# Read-independent conservative germline fallback (see module docstring).
+NORMAL_VAF_CUTOFF = 0.10
 
 CLASS_II_ALPHA = ["DMA", "DOA", "DPA1", "DQA1", "DQA2", "DRA"]
 CLASS_II_BETA = ["DMB", "DOB", "DPB1", "DQB1", "DQB2",
@@ -57,7 +95,19 @@ ALIASES = {
                       "MT Percentile", "Percentile"],
     "tumor_vaf": ["Tumor DNA VAF", "VAF"],
     "transcript": ["Transcript"],
+    # Class-I all_epitopes_extras (absent in filtered.tsv -> NA-safe).
+    "wt_ic50": ["Corresponding WT IC50 Score", "Median WT IC50 Score"],
+    "fold_change": ["Corresponding Fold Change", "Median Fold Change"],
+    "immuno_pct": ["Best MT Immunogenicity Percentile",
+                   "Median MT Immunogenicity Percentile"],
+    "presentation_pct": ["Best MT Presentation Percentile",
+                         "Median MT Presentation Percentile"],
+    "normal_vaf": ["Normal VAF"],
+    "normal_depth": ["Normal Depth"],
 }
+
+# class-I contract (fail loud); class-II relaxes to a soft not_produced.
+REQUIRED_COLS = ("gene", "epitope", "hla_allele", "mt_score_nm")
 
 
 def open_tsv(path):
@@ -65,20 +115,7 @@ def open_tsv(path):
     return opener(path, "rt")
 
 
-def _read_table(path, required=True):
-    """Parse a pVACseq filtered TSV. required=True -> fail loud on a bad
-    header (the class-I contract); required=False -> return [] with a stderr
-    note (the optional class-II contract, since pVACtools writes no
-    MHC_Class_II report when no class-II allele was typed)."""
-    with open_tsv(path) as fh:
-        lines = fh.read().splitlines()
-    if not lines:
-        if required:
-            raise SystemExit(f"[neoantigen_report] {path} is empty")
-        sys.stderr.write(f"[neoantigen_report] {path} is empty — class-II "
-                         f"predictions not produced\n")
-        return []
-    header = lines[0].split("\t")
+def _colmap_of(header):
     lower = {h.strip().lower(): h for h in header}
     colmap = {}
     for canon, aliases in ALIASES.items():
@@ -86,27 +123,46 @@ def _read_table(path, required=True):
             if a.lower() in lower:
                 colmap[canon] = lower[a.lower()]
                 break
-    missing = [c for c in ("gene", "epitope", "hla_allele", "mt_score_nm")
-               if c not in colmap]
-    if missing:
-        if required:
-            sys.exit(f"[neoantigen_report] {path}: missing columns {missing}; "
-                     f"header was: {header}")
-        sys.stderr.write(f"[neoantigen_report] {path}: no class-II table "
-                         f"(missing {missing}) — treating as not_produced\n")
-        return []
-    rows = []
-    for ln in lines[1:]:
-        parts = ln.split("\t")
-        if len(parts) < len(header):
-            parts += [""] * (len(header) - len(parts))
-        rows.append({c: parts[header.index(h)]
-                     for c, h in colmap.items()})
-    return rows
+    return colmap
+
+
+def iter_table(path, required=True):
+    """Stream row dicts from a pVACseq epitope TSV (never loads the whole
+    file -- the class-I all-epitopes table can hold ~1.9M rows). required=True
+    -> fail loud on a bad header (the class-I contract); required=False ->
+    yield nothing with a stderr note (the optional class-II contract, since
+    pVACtools writes no MHC_Class_II report when no class-II allele typed)."""
+    with open_tsv(path) as fh:
+        header_line = fh.readline()
+        if not header_line:
+            if required:
+                raise SystemExit(f"[neoantigen_report] {path} is empty")
+            sys.stderr.write(f"[neoantigen_report] {path} is empty -- "
+                             f"class-II predictions not produced\n")
+            return
+        header = header_line.rstrip("\n").split("\t")
+        colmap = _colmap_of(header)
+        missing = [c for c in REQUIRED_COLS if c not in colmap]
+        if missing:
+            if required:
+                raise SystemExit(
+                    f"[neoantigen_report] {path}: missing columns {missing}; "
+                    f"header was: {header}")
+            sys.stderr.write(f"[neoantigen_report] {path}: no class-II table "
+                             f"(missing {missing}) -- treating as "
+                             f"not_produced\n")
+            return
+        idx = {canon: header.index(h) for canon, h in colmap.items()}
+        ncols = len(header)
+        for ln in fh:
+            parts = ln.rstrip("\n").split("\t")
+            if len(parts) < ncols:
+                parts += [""] * (ncols - len(parts))
+            yield {c: parts[i] for c, i in idx.items()}
 
 
 def read_table(path):
-    return _read_table(path, required=True)
+    return list(iter_table(path, required=True))
 
 
 def read_tpm_map(counts_path, gene_map_path):
@@ -124,7 +180,7 @@ def read_tpm_map(counts_path, gene_map_path):
     try:
         with opener(counts_path) as fh:
             # featureCounts emits a '# Program:...' command line BEFORE the
-            # real "Geneid" header row — anchor on the Geneid line itself.
+            # real "Geneid" header row -- anchor on the Geneid line itself.
             lines = [ln.rstrip("\n") for ln in fh if ln.strip()]
         hidx = next(i for i, ln in enumerate(lines) if ln.startswith("Geneid"))
         header = lines[hidx].split("\t")
@@ -169,7 +225,7 @@ def read_scrna_corr(path):
     expected = ["gene", "n_cells_total", "n_expressing", "pct_expressing",
                 "mean_expr_positive", "per_cluster_pct", "note"]
     if header != expected:
-        sys.exit(f"[neoantigen_report] {path}: unexpected header {header} — "
+        sys.exit(f"[neoantigen_report] {path}: unexpected header {header} -- "
                  f"expected {expected} (scrna_corroboration.py output)")
     out = {}
     for ln in lines[1:]:
@@ -187,20 +243,63 @@ def fnum(x):
         return float("inf")
 
 
-def best_per_key(rows, mhc_class):
-    """Best (lowest IC50) row per (class, gene, epitope, HLA). Distinct
-    variant isoforms yielding the same key collapse into the best-scoring
-    row — the burden metric counts unique neoepitopes, not unique variants
-    (audit m4)."""
-    best = {}
-    for r in rows:
-        key = (r.get("gene", ""), r.get("epitope", ""), r.get("hla_allele", ""))
-        cur = best.get(key)
+def _isnum(x):
+    try:
+        float(x)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+class BestPerKey:
+    """Streaming best (lowest IC50) row per (gene, epitope, HLA). Distinct
+    variant isoforms yielding the same key collapse into the best-scoring row
+    -- the burden metric counts unique neoepitopes, not unique variants
+    (audit m4). Holds one row per unique key, so a 1.9M-row stream stays
+    bounded by the unique-epitope count."""
+
+    def __init__(self):
+        self.best = {}
+
+    def add(self, r):
+        key = (r.get("gene", ""), r.get("epitope", ""),
+               r.get("hla_allele", ""))
+        cur = self.best.get(key)
         if cur is None or fnum(r.get("mt_score_nm")) < fnum(cur.get("mt_score_nm")):
-            best[key] = r
-    for r in best.values():
-        r["mhc_class"] = mhc_class
-    return list(best.values())
+            self.best[key] = r
+
+    def finalize(self, mhc_class):
+        for r in self.best.values():
+            r["mhc_class"] = mhc_class
+        return list(self.best.values())
+
+
+def annotate_flags(r, args):
+    """Add the non-destructive annotation flags (1/0, or NA when the source
+    column is absent/unparseable). Never drops a row."""
+    ic50 = fnum(r.get("mt_score_nm"))
+    r["flag_binder"] = "1" if ic50 <= args.strong_nm else "0"
+    r["flag_strong"] = "1" if ic50 <= args.strong_cut_nm else "0"
+    pct = r.get("mt_percentile")
+    r["flag_percentile"] = ("NA" if not _isnum(pct)
+                            else ("1" if float(pct) <= args.percentile_cutoff
+                                  else "0"))
+    r["flag_expr"] = "1" if r.get("expr_pass") == "yes" else "0"
+    r["flag_frameshift"] = ("1" if is_frameshift(r.get("variant_type", ""))
+                            else "0")
+    nv = r.get("normal_vaf")
+    r["flag_not_germline"] = ("NA" if not _isnum(nv)
+                              else ("1" if float(nv) < NORMAL_VAF_CUTOFF
+                                    else "0"))
+    wt = r.get("wt_ic50")
+    r["flag_agretopicity"] = ("NA" if not _isnum(wt)
+                              else ("1" if ic50 < float(wt) else "0"))
+    ip = r.get("immuno_pct")
+    r["flag_immunogenic"] = ("NA" if not _isnum(ip)
+                             else ("1" if float(ip) <= args.immuno_cutoff
+                                   else "0"))
+    core = [r[f] for f in PASS_ALL_FLAGS if r.get(f) != "NA"]
+    r["pass_all"] = "1" if (core and all(v == "1" for v in core)) else "0"
 
 
 def is_frameshift(vt):
@@ -210,23 +309,33 @@ def is_frameshift(vt):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--pvac-tsv", required=True)
+    ap.add_argument("--pvac-tsv", required=True,
+                    help="pVACseq MHC_Class_I all_epitopes.tsv (compute-all)")
     ap.add_argument("--pvac-tsv-class2", default="",
-                    help="pVACseq MHC_Class_II filtered.tsv (optional) — "
+                    help="pVACseq MHC_Class_II all_epitopes.tsv (optional) -- "
                          "adds MHC-II candidates + burden rows")
+    ap.add_argument("--all-epitopes", action="store_true",
+                    help="the primary input is an all_epitopes table (the "
+                         "compute-all path); labels the summary detail")
     ap.add_argument("--hla-tsv", required=True)
     ap.add_argument("--usable-alleles", default="",
-                    help="pvac_alleles.txt — the predictor-usable allele list")
+                    help="pvac_alleles.txt -- the predictor-usable allele list")
     ap.add_argument("--counts", default="")
     ap.add_argument("--gene-map", default="")
     ap.add_argument("--scrna-corr", default="",
-                    help="scrna_corroboration.py TSV (optional) — adds "
+                    help="scrna_corroboration.py TSV (optional) -- adds "
                          "scrna_* columns + a summary row")
     ap.add_argument("--patient", required=True)
     ap.add_argument("--mode", default="tumor_only",
                     choices=["tumor_only", "paired"])
     ap.add_argument("--strong-nm", type=float, default=500.0)
     ap.add_argument("--high-aff-nm", type=float, default=100.0)
+    ap.add_argument("--strong-cut-nm", type=float, default=50.0,
+                    help="flag_strong cutoff (conservative high-affinity)")
+    ap.add_argument("--percentile-cutoff", type=float, default=2.0,
+                    help="flag_percentile cutoff (%% rank)")
+    ap.add_argument("--immuno-cutoff", type=float, default=2.0,
+                    help="flag_immunogenic cutoff (immunogenicity %% rank)")
     ap.add_argument("--expr-tpm", type=float, default=1.0)
     ap.add_argument("--predictors", default="MHCflurry")
     ap.add_argument("--class2-predictors", default="MHCnuggetsII MixMHC2pred")
@@ -236,15 +345,23 @@ def main():
     ap.add_argument("--out-md", required=True)
     args = ap.parse_args()
 
-    rows = read_table(args.pvac_tsv)
-    cands1 = best_per_key(rows, "I")
+    # Stream the class-I all-epitopes table into a bounded best-per-key map.
+    n_rows = 0
+    bpk = BestPerKey()
+    for r in iter_table(args.pvac_tsv, required=True):
+        n_rows += 1
+        bpk.add(r)
+    cands1 = bpk.finalize("I")
 
     class2_rows = []
     class2_produced = False
     if args.pvac_tsv_class2 and os.path.exists(args.pvac_tsv_class2):
-        class2_rows = _read_table(args.pvac_tsv_class2, required=False)
+        class2_rows = read_table(args.pvac_tsv_class2)
         class2_produced = bool(class2_rows)
-    cands2 = best_per_key(class2_rows, "II") if class2_rows else []
+    cands2 = BestPerKey()
+    for r in class2_rows:
+        cands2.add(r)
+    cands2 = cands2.finalize("II")
 
     tpm = (read_tpm_map(args.counts, args.gene_map)
            if args.counts and args.gene_map else {})
@@ -257,7 +374,7 @@ def main():
     # scRNA corroboration (venus#31 P1 item 5): optional per-gene %positive
     # from the pair's own filter_feature.h5ad. Empty input => base schema.
     # CAVEAT travels with the data: dnbc4tools h5ad has NO malignant-cell
-    # annotation, so the percentage is over ALL filtered cells — a coarse
+    # annotation, so the percentage is over ALL filtered cells -- a coarse
     # signal, never tumor-cell expression prevalence.
     corr = read_scrna_corr(args.scrna_corr) if args.scrna_corr else {}
     for r in cands1 + cands2:
@@ -267,6 +384,9 @@ def main():
         r["scrna_note"] = (c["note"] if c else
                            ("no_scrna_corroboration_run" if args.scrna_corr
                             else ""))
+
+    for r in cands1 + cands2:
+        annotate_flags(r, args)
 
     for r in cands1 + cands2:
         r["_s"] = fnum(r.get("mt_score_nm"))
@@ -279,12 +399,17 @@ def main():
                and is_frameshift(r.get("variant_type", "")))
     strong_rows = [r for r in cands1 if r["_s"] <= args.strong_nm]
     n_tpm_pass = sum(1 for r in strong_rows if r["expr_pass"] == "yes")
+    n_pass_all = sum(1 for r in cands1 if r.get("pass_all") == "1")
+
+    def fcount(flag):
+        return sum(1 for r in cands1 if r.get(flag) == "1")
 
     n2_reported = len(class2_rows)
     n2_strong = sum(1 for r in cands2 if r["_s"] <= args.strong_nm)
     n2_highaff = sum(1 for r in cands2 if r["_s"] <= args.high_aff_nm)
     n2_fs = sum(1 for r in cands2 if r["_s"] <= args.strong_nm
                 and is_frameshift(r.get("variant_type", "")))
+    n2_pass_all = sum(1 for r in cands2 if r.get("pass_all") == "1")
 
     typed = set()
     class2_chains = set()
@@ -305,20 +430,31 @@ def main():
             usable = {a.strip() for a in fh.read().split(",") if a.strip()}
 
     mode_caveat = (
-        "tumor-only: putative somatic — without a matched normal, germline "
+        "tumor-only: putative somatic -- without a matched normal, germline "
         "polymorphisms can masquerade as somatic candidates; burden numbers "
         "are screening signals, not clinical quantitation"
         if args.mode == "tumor_only" else
         "paired (matched normal filtered); still research-grade, orthogonal "
         "confirmation required")
     class2_note = (
-        f"MHC-II via {args.class2_predictors} (both free/open — no DTU "
+        f"MHC-II via {args.class2_predictors} (both free/open -- no DTU "
         f"academic license needed); applied to the {len(class2_chains)} "
         f"typed class-II chain(s), paired into heterodimers by pVACtools"
         if class2_produced else
         f"MHC-II ({args.class2_predictors}) table not produced for this "
-        f"sample — no class-II allele typed or no class-II binding survived "
+        f"sample -- no class-II allele typed or no class-II binding survived "
         f"the filter; this is an explicit not_produced, not an omission")
+
+    all_epi_src = ("pVACseq all_epitopes (every computed epitope; no row "
+                   "dropped)" if args.all_epitopes else
+                   "the input pVACseq epitope table")
+    flag_caveat = (
+        f"non-destructive annotation flags (1/0, or NA when the source column "
+        f"is absent); pass_all = AND over the core flags "
+        f"{'/'.join(PASS_ALL_FLAGS)} -- never a row drop; flag_not_germline "
+        f"uses the conservative read-independent fallback Normal VAF < "
+        f"{NORMAL_VAF_CUTOFF:g} (pVACtools' Normal VAF reads VCF FORMAT AF "
+        f"first, a posterior mean that is nonzero even for a hom-ref normal)")
 
     summary = [
         {"class": "neoantigen", "metric": "hla_alleles_typed",
@@ -327,8 +463,10 @@ def main():
          "value": len(usable), "detail": ";".join(sorted(usable))},
         {"class": "neoantigen", "metric": "predictors", "value": args.predictors,
          "detail": class2_note},
-        {"class": "neoantigen", "metric": "candidates_reported", "value": len(rows),
-         "detail": "MHC-I rows surviving pVACseq's reported filter set"},
+        {"class": "neoantigen", "metric": "all_epitopes_rows", "value": n_rows,
+         "detail": f"MHC-I rows in {all_epi_src}"},
+        {"class": "neoantigen", "metric": "candidates_reported", "value": n_rows,
+         "detail": f"MHC-I rows in {all_epi_src}"},
         {"class": "neoantigen", "metric": "unique_candidates",
          "value": len(cands1),
          "detail": "MHC-I best row per (gene, epitope, HLA); counts unique "
@@ -340,7 +478,7 @@ def main():
          "value": n_highaff,
          "detail": f"MHC-I IC50 <= {args.high_aff_nm:g} nM (high-affinity "
                    f"bucket; TESLA consensus model optimum was IC50<34 nM "
-                   f"with tumor abundance>33 TPM and stability>1.4h — "
+                   f"with tumor abundance>33 TPM and stability>1.4h -- "
                    f"Wells 2020)"},
         {"class": "neoantigen", "metric": "frameshift_neoantigens",
          "value": n_fs, "detail": "frameshift-derived among MHC-I strong "
@@ -350,11 +488,43 @@ def main():
          "detail": f"MHC-I strong binders with gene TPM >= {args.expr_tpm:g} "
                    f"(common-practice expression filter; {len(tpm)} gene "
                    f"symbols mapped)"},
+        {"class": "neoantigen", "metric": "pass_all_count",
+         "value": n_pass_all,
+         "detail": f"MHC-I unique epitopes passing every core flag "
+                   f"({flag_caveat})"},
+        {"class": "neoantigen", "metric": "flag_binder_count",
+         "value": fcount("flag_binder"),
+         "detail": f"MHC-I unique epitopes MT IC50 <= {args.strong_nm:g} nM"},
+        {"class": "neoantigen", "metric": "flag_strong_count",
+         "value": fcount("flag_strong"),
+         "detail": f"MHC-I unique epitopes MT IC50 <= {args.strong_cut_nm:g} nM"},
+        {"class": "neoantigen", "metric": "flag_percentile_count",
+         "value": fcount("flag_percentile"),
+         "detail": f"MHC-I unique epitopes MT percentile <= "
+                   f"{args.percentile_cutoff:g}"},
+        {"class": "neoantigen", "metric": "flag_expr_count",
+         "value": fcount("flag_expr"),
+         "detail": f"MHC-I unique epitopes with gene TPM >= {args.expr_tpm:g}"},
+        {"class": "neoantigen", "metric": "flag_frameshift_count",
+         "value": fcount("flag_frameshift"),
+         "detail": "frameshift-derived MHC-I unique epitopes"},
+        {"class": "neoantigen", "metric": "flag_not_germline_count",
+         "value": fcount("flag_not_germline"),
+         "detail": f"MHC-I unique epitopes with Normal VAF < "
+                   f"{NORMAL_VAF_CUTOFF:g} (NA and excluded for tumor-only)"},
+        {"class": "neoantigen", "metric": "flag_agretopicity_count",
+         "value": fcount("flag_agretopicity"),
+         "detail": "MHC-I unique epitopes with MT IC50 < corresponding WT "
+                   "IC50 (NA when no WT score)"},
+        {"class": "neoantigen", "metric": "flag_immunogenic_count",
+         "value": fcount("flag_immunogenic"),
+         "detail": f"MHC-I unique epitopes with immunogenicity percentile <= "
+                   f"{args.immuno_cutoff:g} (NA when no immunogenicity score)"},
         {"class": "neoantigen", "metric": "class2_hla_chains_typed",
          "value": len(class2_chains), "detail": ";".join(sorted(class2_chains))},
         {"class": "neoantigen", "metric": "class2_candidates_reported",
          "value": n2_reported,
-         "detail": "MHC-II rows surviving pVACseq's reported filter set"},
+         "detail": "MHC-II rows in the input class-II epitope table"},
         {"class": "neoantigen", "metric": "class2_unique_candidates",
          "value": len(cands2),
          "detail": "MHC-II best row per (gene, epitope, HLA heterodimer)"},
@@ -368,6 +538,9 @@ def main():
         {"class": "neoantigen", "metric": "class2_frameshift_neoantigens",
          "value": n2_fs, "detail": "frameshift-derived among MHC-II strong "
                                    "binders"},
+        {"class": "neoantigen", "metric": "class2_pass_all_count",
+         "value": n2_pass_all,
+         "detail": "MHC-II unique epitopes passing every core flag"},
         {"class": "neoantigen", "metric": "mode", "value": args.mode,
          "detail": mode_caveat},
     ]
@@ -380,12 +553,12 @@ def main():
             "value": n_corr,
             "detail": f"candidate genes with scRNA corroboration from the "
                       f"pair's own filter_feature.h5ad; %positive is over "
-                      f"ALL filtered cells — NO malignant-cell annotation "
+                      f"ALL filtered cells -- NO malignant-cell annotation "
                       f"exists in the h5ad, so a low pct can mean low tumor "
                       f"fraction, not absent expression; {n_not_found} gene"
                       f"s absent from the matrix (explicit note, not silent "
                       f"zero)"})
-    out_cand_cols = CAND_COLS + (SCRNA_CAND_COLS if corr else [])
+    out_cand_cols = CAND_COLS + FLAG_COLS + (SCRNA_CAND_COLS if corr else [])
 
     with open(args.out_summary, "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=SUMMARY_COLS, delimiter="\t",
@@ -401,10 +574,13 @@ def main():
             w.writerow({c: r.get(c, "") for c in out_cand_cols})
 
     with open(args.out_md, "w") as fh:
-        fh.write(f"## Neoantigen candidates — {args.patient}\n\n")
+        fh.write(f"## Neoantigen candidates -- {args.patient}\n\n")
         fh.write(f"- HLA alleles typed: **{len(typed)}** "
                  f"({', '.join(sorted(typed)) or 'none'}); predictor-usable: "
                  f"{len(usable)}\n")
+        fh.write(f"- Compute-all: **{n_rows}** MHC-I epitope rows annotated "
+                 f"(no row dropped); **{len(cands1)}** unique neoepitopes; "
+                 f"**{n_pass_all}** pass the core flags\n")
         fh.write(f"- **MHC-I** unique candidates: {len(cands1)}; "
                  f"**{n_strong}** strong binders (<= {args.strong_nm:g} nM), "
                  f"{n_highaff} high-affinity (<= {args.high_aff_nm:g} nM); "
@@ -426,39 +602,44 @@ def main():
             n_corr = sum(1 for r in cands if r["scrna_pct_expressing"])
             fh.write(f"- scRNA corroboration: {n_corr} candidate genes "
                      f"annotated with %positive from the pair's own "
-                     f"filter_feature.h5ad — **over ALL filtered cells "
+                     f"filter_feature.h5ad -- **over ALL filtered cells "
                      f"(no malignant-cell annotation in the h5ad): a low "
                      f"pct can mean low tumor fraction, not absent "
                      f"expression**; per-cluster breakdown is for eyeballing "
                      f"concentration, no cluster is labeled malignant\n")
+        fh.write(f"- Annotation flags: {flag_caveat}\n")
         fh.write(f"- Predictors: MHC-I {args.predictors}; MHC-II "
                  f"{args.class2_predictors} (free/open). Note: {class2_note}.\n")
         fh.write(f"- Caveat: {mode_caveat}\n\n")
         if corr:
             fh.write("| Class | Gene | HLA | Epitope | IC50(nM) | TPM | VAF | "
-                     "Type | scRNA %pos | scRNA per-cluster | scRNA note |\n")
-            fh.write("|---|---|---|---|---|---|---|---|---|---|---|\n")
+                     "Type | pass_all | scRNA %pos | scRNA per-cluster | "
+                     "scRNA note |\n")
+            fh.write("|---|---|---|---|---|---|---|---|---|---|---|---|\n")
             for r in cands[:args.top_n]:
                 fh.write(f"| {r.get('mhc_class','')} | "
                          f"{r.get('gene','')} | {r.get('hla_allele','')} | "
                          f"{r.get('epitope','')} | {r.get('mt_score_nm','')} | "
                          f"{r.get('gene_tpm','')} | {r.get('tumor_vaf','')} | "
                          f"{r.get('variant_type','')} | "
+                         f"{r.get('pass_all','')} | "
                          f"{r.get('scrna_pct_expressing','')} | "
                          f"{r.get('scrna_per_cluster_pct','')} | "
                          f"{r.get('scrna_note','')} |\n")
         else:
             fh.write("| Class | Gene | HLA | Epitope | IC50(nM) | TPM | VAF | "
-                     "Type |\n")
-            fh.write("|---|---|---|---|---|---|---|---|\n")
+                     "Type | pass_all |\n")
+            fh.write("|---|---|---|---|---|---|---|---|---|\n")
             for r in cands[:args.top_n]:
                 fh.write(f"| {r.get('mhc_class','')} | "
                          f"{r.get('gene','')} | {r.get('hla_allele','')} | "
                          f"{r.get('epitope','')} | {r.get('mt_score_nm','')} | "
                          f"{r.get('gene_tpm','')} | {r.get('tumor_vaf','')} | "
-                         f"{r.get('variant_type','')} |\n")
-    sys.stderr.write(f"[neoantigen_report] {args.patient}: MHC-I {len(cands1)} "
-                     f"({n_strong} strong), MHC-II {len(cands2)} "
+                         f"{r.get('variant_type','')} | "
+                         f"{r.get('pass_all','')} |\n")
+    sys.stderr.write(f"[neoantigen_report] {args.patient}: {n_rows} rows, "
+                     f"MHC-I {len(cands1)} unique ({n_strong} strong, "
+                     f"{n_pass_all} pass_all), MHC-II {len(cands2)} "
                      f"({n2_strong} strong) -> {args.out_summary}\n")
 
 

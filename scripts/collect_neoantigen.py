@@ -37,6 +37,19 @@ COLUMNS = [
     "class2_burden_strong_500nM",
     "class2_burden_highaff_100nM",
     "class2_frameshift_neoantigens",
+    # compute-all / annotate-only layered metrics (2026-12-02 redesign):
+    # appended, existing columns keep exact names/semantics.
+    "all_epitopes_rows",
+    "pass_all_count",
+    "flag_binder_count",
+    "flag_strong_count",
+    "flag_percentile_count",
+    "flag_expr_count",
+    "flag_frameshift_count",
+    "flag_not_germline_count",
+    "flag_agretopicity_count",
+    "flag_immunogenic_count",
+    "class2_pass_all_count",
     "predictors",
     "predictors_note",
 ]
