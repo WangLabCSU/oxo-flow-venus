@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""ICB-relevant linkage page: TMB x MSI x neoantigen burden (venus#31 P0 gap).
+"""ICB-relevant linkage page: TMB x MSI x neoantigen burden x clinical ICB.
 
-Joins the three independently-computed immunotherapy biomarker tables into
-one patient-level cross-evidence page:
+Joins the independently-computed immunotherapy biomarker tables into one
+patient-level cross-evidence page:
 
   report/cohort_summary.tsv   - patient-level summary (cohort_tables.py);
                                 the TMB side reads the tmb_tmb_mut_per_mb
@@ -18,6 +18,13 @@ one patient-level cross-evidence page:
   report/neoantigen_cohort.tsv - per-sample neoantigen burden pivot
                                 (collect_neoantigen.py; populated in both tumor-only
                                 and paired cohorts, see rules/report.oxoflow)
+  report/clinical_therapies_cohort.tsv - curated therapy matches
+                                (clinical_cohort.py). Its ICB rows (immune
+                                checkpoint inhibitor, PD-1/PD-L1/CTLA-4 agents,
+                                TMB-H / MSI-H / dMMR biomarkers) are folded in
+                                as a fourth, additive side so the ICB channel
+                                is shown next to the TMB / MSI / neoantigen
+                                evidence rather than only in the clinical report.
 
 Status flags reuse the exact conventions already rendered by
 clinical_report.py -- TMB-H at the FDA label threshold (>= 13 mut/Mb
@@ -26,16 +33,17 @@ label -- and both MSI conventions side by side, never collapsed.
 
 Sample keys are normalized to a patient id (trailing -TD/-B/-TR by
 default, --suffixes) so the patient-level TMB table joins the pair-level
-MSI / neoantigen tables. Every joined cell is either a real value or the
-explicit sentinel "not_available" -- never a silent blank. The page is
-descriptive cross-evidence for review; it is not an ICB response
-prediction.
+MSI / neoantigen / therapy tables. Every joined cell is either a real
+value or the explicit sentinel "not_available" -- never a silent blank.
+The page is descriptive cross-evidence for review; it is not an ICB
+response prediction.
 
 Usage:
   icb_linkage.py \
       --cohort-summary report/cohort_summary.tsv \
       --msi-cohort report/msi_cohort.tsv \
       --neoantigen-cohort report/neoantigen_cohort.tsv \
+      --therapies-cohort report/clinical_therapies_cohort.tsv \
       --out-tsv report/icb_linkage_cohort.tsv \
       --out-md report/icb_linkage_cohort.md
 """
@@ -60,6 +68,8 @@ TSV_FIELDS = [
     "neo_burden_strong_500nM",
     "neo_burden_highaff_100nM",
     "neo_frameshift_neoantigens",
+    "clinical_icb_therapies",
+    "clinical_icb_approval",
     "note",
 ]
 
@@ -70,6 +80,19 @@ TMB_COL_ALL = "tmb_all_somatic_mut_per_mb"
 TMB_STATUS_H = "TMB-H (FDA >=13 mut/Mb coding)"
 TMB_STATUS_LEGACY = "TMB 10-<13 (legacy high-TMB context, not FDA label)"
 TMB_STATUS_NOT_HIGH = "not_high"
+
+# Immune-checkpoint markers for the additive clinical leg. Matched
+# case-insensitively as substrings against the therapy name, the biomarker
+# string and the target/context column of clinical_therapies_cohort.tsv.
+ICB_THERAPY_MARKERS = (
+    "immune checkpoint inhibitor", "checkpoint inhibitor",
+    "pembrolizumab", "nivolumab", "cemiplimab", "dostarlimab",
+    "atezolizumab", "durvalumab", "avelumab", "ipilimumab",
+    "tremelimumab", "pd-1", "pd-l1", "ctla-4", "anti-pd",
+)
+ICB_BIOMARKER_MARKERS = (
+    "tmb-h", "msi-h", "dmmr", "mismatch repair",
+)
 
 
 def read_rows(path: str) -> list[dict]:
@@ -104,8 +127,50 @@ def msi_flagged(status: str | None) -> bool:
     return status is not None and "MSI-H" in status
 
 
+def _is_icb_row(row: dict) -> bool:
+    blob = " ".join(
+        (row.get(k) or "") for k in
+        ("therapy", "biomarker", "target_or_context")
+    ).lower()
+    return any(m in blob for m in ICB_THERAPY_MARKERS) or \
+        any(m in blob for m in ICB_BIOMARKER_MARKERS)
+
+
+def collect_icb(therapy_rows: list[dict], suffixes: str) -> dict[str, dict]:
+    """Per-patient ICB therapy names + approval contexts from the therapy table.
+
+    Additive leg (venus#31 data flow: clinical module ICB matching -> icb_linkage).
+    Never drops anything from the other three sides; an absent patient simply
+    has no ICB row and renders the not_available sentinel.
+    """
+    suffix_re = re.compile(r"-(" + "|".join(suffixes.split(",")) + r")$")
+    icb: dict[str, dict] = {}
+    for row in therapy_rows:
+        if not _is_icb_row(row):
+            continue
+        sample = (row.get("pair_id") or row.get("sample") or "").strip()
+        if not sample:
+            continue
+        patient = suffix_re.sub("", sample)
+        rec = icb.setdefault(patient, {"therapies": [], "approval": []})
+        therapy = (row.get("therapy") or "").strip()
+        if therapy and therapy not in rec["therapies"]:
+            rec["therapies"].append(therapy)
+        approval = (row.get("region_or_approval") or "").strip()
+        if approval and approval not in rec["approval"]:
+            rec["approval"].append(approval)
+    out = {}
+    for patient, rec in icb.items():
+        out[patient] = {
+            "therapies": "; ".join(rec["therapies"]),
+            "approval": "; ".join(rec["approval"]),
+        }
+    return out
+
+
 def join(cohort_rows: list[dict], msi_rows: list[dict],
-         neo_rows: list[dict], suffixes: str) -> list[dict]:
+         neo_rows: list[dict], icb_by_patient: dict[str, dict],
+         suffixes: str) -> list[dict]:
     suffix_re = re.compile(r"-(" + "|".join(suffixes.split(",")) + r")$")
 
     def patient_of(sample: str) -> str:
@@ -131,8 +196,9 @@ def join(cohort_rows: list[dict], msi_rows: list[dict],
             neo.setdefault(patient_of(sample), row)
 
     out = []
-    for patient in sorted(set(cohort) | set(msi) | set(neo)):
+    for patient in sorted(set(cohort) | set(msi) | set(neo) | set(icb_by_patient)):
         c, m, n = cohort.get(patient), msi.get(patient), neo.get(patient)
+        icb = icb_by_patient.get(patient)
         tmb = cell(c, TMB_COL_CODING)
         tmb_all = cell(c, TMB_COL_ALL)
         status = tmb_status_of(tmb)
@@ -151,6 +217,8 @@ def join(cohort_rows: list[dict], msi_rows: list[dict],
             notes.append("msi_not_available")
         if n is None:
             notes.append("neoantigen_not_available")
+        if icb is None:
+            notes.append("clinical_icb_not_available")
         out.append({
             "sample": patient,
             "tmb_coding_mut_per_mb": tmb or NOT_AVAILABLE,
@@ -162,10 +230,15 @@ def join(cohort_rows: list[dict], msi_rows: list[dict],
             "neo_burden_strong_500nM": burden or NOT_AVAILABLE,
             "neo_burden_highaff_100nM": burden_ha or NOT_AVAILABLE,
             "neo_frameshift_neoantigens": fs or NOT_AVAILABLE,
+            "clinical_icb_therapies": (icb or {}).get("therapies")
+            or NOT_AVAILABLE,
+            "clinical_icb_approval": (icb or {}).get("approval")
+            or NOT_AVAILABLE,
             "note": "; ".join(notes),
         })
-    # ICB-flagged rows first (TMB-H or MSI-H under either convention),
-    # then rows carrying more available sides, then sample order.
+    # ICB-flagged rows first (TMB-H or MSI-H under either convention, or a
+    # clinical ICB match), then rows carrying more available sides, then
+    # sample order.
     def sides(r: dict) -> int:
         return sum(1 for f in ("tmb_coding_mut_per_mb", "msi_status_wgs",
                                "neo_burden_strong_500nM")
@@ -174,7 +247,8 @@ def join(cohort_rows: list[dict], msi_rows: list[dict],
     out.sort(key=lambda r: (
         0 if (r["tmb_status"] == TMB_STATUS_H
               or msi_flagged(r["msi_status_wgs"])
-              or msi_flagged(r["msi_status_wes"])) else 1,
+              or msi_flagged(r["msi_status_wes"])
+              or r["clinical_icb_therapies"] != NOT_AVAILABLE) else 1,
         -sides(r),
         r["sample"],
     ))
@@ -192,22 +266,25 @@ def write_tsv(path: str, rows: list[dict]) -> None:
 
 def write_md(path: str, rows: list[dict], suffixes: str,
              cohort_has_tmb_col: bool, msi_header_only: bool,
-             neo_header_only: bool) -> None:
+             neo_header_only: bool, therapies_provided: bool) -> None:
     n_tmb = sum(1 for r in rows
                 if r["tmb_coding_mut_per_mb"] != NOT_AVAILABLE)
     n_msi = sum(1 for r in rows if r["msi_status_wgs"] != NOT_AVAILABLE)
     n_neo = sum(1 for r in rows
                 if r["neo_burden_strong_500nM"] != NOT_AVAILABLE)
+    n_icb = sum(1 for r in rows
+                if r["clinical_icb_therapies"] != NOT_AVAILABLE)
     n_tmbh = sum(1 for r in rows if r["tmb_status"] == TMB_STATUS_H)
     n_msih = sum(1 for r in rows
                  if msi_flagged(r["msi_status_wgs"])
                  or msi_flagged(r["msi_status_wes"]))
     lines = [
-        "# ICB-relevant linkage: TMB x MSI x neoantigen burden",
+        "# ICB-relevant linkage: TMB x MSI x neoantigen burden x clinical ICB",
         "",
         "Generated by `scripts/icb_linkage.py` (venus#31) from"
-        " `report/cohort_summary.tsv`, `report/msi_cohort.tsv` and"
-        " `report/neoantigen_cohort.tsv`.",
+        " `report/cohort_summary.tsv`, `report/msi_cohort.tsv`,"
+        " `report/neoantigen_cohort.tsv` and (when present)"
+        " `report/clinical_therapies_cohort.tsv`.",
         "",
         "## Method",
         "",
@@ -222,9 +299,15 @@ def write_md(path: str, rows: list[dict], suffixes: str,
         "- Neoantigen side: pVACseq candidates at the strong (500 nM)"
         " and high-affinity (100 nM) binding thresholds, pivoted"
         " cohort-wide by `collect_neoantigen.py`.",
+        "- Clinical ICB side: immune-checkpoint therapy matches"
+        " (anti-PD-1/PD-L1/CTLA-4 agents, or a TMB-H / MSI-H / dMMR"
+        " biomarker) folded in from `clinical_therapies_cohort.tsv`"
+        " (clinical module ICB matching); the therapy names and approval"
+        " contexts are shown verbatim, additively.",
         f"- Sample keys are normalized to patient level (trailing"
         f" -{suffixes.replace(',', '/-')} stripped) so the patient-level"
-        " TMB table joins the pair-level MSI / neoantigen tables.",
+        " TMB table joins the pair-level MSI / neoantigen / therapy"
+        " tables.",
         f"Missing values are the explicit sentinel `{NOT_AVAILABLE}` --"
         " never a silent blank.",
         "",
@@ -276,6 +359,21 @@ def write_md(path: str, rows: list[dict], suffixes: str,
     else:
         lines += [f"- Neoantigen burden: {n_neo} patient(s) with the"
                   " strong-binder burden metric."]
+    if not therapies_provided:
+        lines += [
+            "- Clinical ICB: `report/clinical_therapies_cohort.tsv` was"
+            " not provided to this run, so every ICB cell below is"
+            f" honestly `{NOT_AVAILABLE}`.",
+        ]
+    elif n_icb == 0:
+        lines += [
+            "- Clinical ICB: the therapy table carried no ICB match for"
+            " any patient in this cohort.",
+        ]
+    else:
+        lines += [f"- Clinical ICB: {n_icb} patient(s) with a matched"
+                  " immune-checkpoint therapy or TMB-H/MSI-H/dMMR"
+                  " biomarker row."]
     lines += [
         "",
         "## Cohort table",
@@ -287,11 +385,11 @@ def write_md(path: str, rows: list[dict], suffixes: str,
         lines.append("| " + " | ".join(r[f] for f in TSV_FIELDS) + " |")
     lines += ["", "## Interpretation caveats", "",
               "- This page is descriptive cross-evidence for manual"
-              " review, not an ICB response prediction: TMB, MSI and"
-              " neoantigen burden are correlated but partially independent"
-              " axes, and response depends on additional factors (HLA"
-              " presentation breadth, tumor microenvironment, prior"
-              " therapy).",
+              " review, not an ICB response prediction: TMB, MSI,"
+              " neoantigen burden and clinical ICB match are correlated"
+              " but partially independent axes, and response depends on"
+              " additional factors (HLA presentation breadth, tumor"
+              " microenvironment, prior therapy).",
               "- The TMB-H threshold applies to coding mut/Mb over the"
               " cohort's callable territory (panel or WGS); values are"
               " not directly comparable across capture designs.",
@@ -303,6 +401,9 @@ def write_md(path: str, rows: list[dict], suffixes: str,
               " MSS/low-TMB samples; burden alone does not imply"
               " immunogenicity (binding prediction only, expression not"
               " required for the burden columns).",
+              "- The clinical ICB column reflects the curated therapy"
+              " knowledge base's approval context for this cohort; it is"
+              " not a per-patient treatment recommendation.",
               ""]
     with open(path, "w") as fh:
         fh.write("\n".join(lines))
@@ -318,6 +419,11 @@ def main_with_args(argv: list[str]) -> int:
     ap.add_argument("--neoantigen-cohort", required=True,
                     help="report/neoantigen_cohort.tsv (collect_neoantigen"
                          " or the header-only paired companion)")
+    ap.add_argument("--therapies-cohort", default="",
+                    help="report/clinical_therapies_cohort.tsv"
+                         " (clinical_cohort); its ICB rows are folded in"
+                         " additively. Optional: when empty or missing the"
+                         " ICB cells are the not_available sentinel.")
     ap.add_argument("--suffixes", default="TD,B,TR",
                     help="comma-separated assay suffixes stripped from"
                          " sample ids to get the patient key"
@@ -329,17 +435,24 @@ def main_with_args(argv: list[str]) -> int:
     cohort_rows = read_rows(args.cohort_summary)
     msi_rows = read_rows(args.msi_cohort)
     neo_rows = read_rows(args.neoantigen_cohort)
+    therapies_provided = bool(args.therapies_cohort) and \
+        os.path.exists(args.therapies_cohort)
+    therapy_rows = read_rows(args.therapies_cohort) if therapies_provided \
+        else []
+    icb_by_patient = collect_icb(therapy_rows, args.suffixes)
     # Column presence must come from the header line, not the rows: a
     # header-only table yields no DictReader rows at all.
     with open(args.cohort_summary, newline="") as fh:
         header = next(csv.reader(fh, delimiter="\t"), [])
     cohort_has_tmb_col = TMB_COL_CODING in header
-    joined = join(cohort_rows, msi_rows, neo_rows, args.suffixes)
+    joined = join(cohort_rows, msi_rows, neo_rows, icb_by_patient,
+                  args.suffixes)
     write_tsv(args.out_tsv, joined)
     write_md(args.out_md, joined, str(args.suffixes),
              cohort_has_tmb_col=cohort_has_tmb_col,
              msi_header_only=not msi_rows,
-             neo_header_only=not neo_rows)
+             neo_header_only=not neo_rows,
+             therapies_provided=therapies_provided)
     print(f"[icb_linkage] {len(joined)} patient(s) -> {args.out_tsv}",
           file=sys.stderr)
     return 0
