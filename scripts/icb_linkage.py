@@ -196,7 +196,7 @@ def collect_icb(therapy_rows: list[dict], suffixes: str) -> dict[str, dict]:
 
 def join(cohort_rows: list[dict], msi_rows: list[dict],
          neo_rows: list[dict], icb_by_patient: dict[str, dict],
-         suffixes: str, cohort_has_tmb_col: bool = True) -> list[dict]:
+         suffixes: str, cohort_has_tmb_col: bool) -> list[dict]:
     suffix_re = re.compile(r"-(" + "|".join(suffixes.split(",")) + r")$")
 
     def patient_of(sample: str) -> str:
