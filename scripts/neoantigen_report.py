@@ -67,6 +67,27 @@ CAND_COLS = ["mhc_class", "gene", "variant_type", "hla_allele", "epitope",
 SCRNA_CAND_COLS = ["scrna_pct_expressing", "scrna_per_cluster_pct", "scrna_note"]
 SUMMARY_COLS = ["class", "metric", "value", "detail"]
 
+# P0-1 immunogenicity layer: per-method raw scores + the winning method label,
+# appended AFTER the base CAND_COLS+FLAG_COLS so existing consumers keep their
+# exact column order and names. All additive; NA when a method was not run.
+#
+# PARALLEL (non-destructive) immunogenicity views, chosen after the small-sample
+# run exposed that pVACtools emits NO percentile for BigMHC
+# (output_parser.py passes percentile_keys=None for BigMHC_EL/BigMHC_IM), so
+# `Best/Median MT Immunogenicity Percentile` -- and therefore the legacy
+# `flag_immunogenic` -- is PRIME-only. Rather than mutate that established
+# semantic, we keep `flag_immunogenic` exactly as-is and ADD:
+#   - immuno_pct      : the raw PRIME (Best MT) immunogenicity percentile (%),
+#                       emitted for the first time so downstream can re-weight
+#                       (it was used internally but never written to the TSV)
+#   - flag_immuno_bigmhc    : BigMHC_IM raw score >= --bigmhc-im-cutoff
+#   - flag_immuno_consensus : PRIME percentile OR BigMHC_IM (either hit)
+# Downstream may pick any view; nothing is dropped and no existing column
+# changes name or meaning.
+IMMUNO_CAND_COLS = ["immuno_method", "immuno_pct", "flag_immuno_bigmhc",
+                    "flag_immuno_consensus", "prime_im_score",
+                    "bigmhc_im_score", "bigmhc_el_score", "mixmhcpred_score"]
+
 # The composite pass_all ANDs only the CORE screening flags (strong binder +
 # percentile + expression + germline). The remaining flags (flag_strong,
 # flag_frameshift, flag_agretopicity, flag_immunogenic) are informational and
@@ -102,6 +123,13 @@ ALIASES = {
                    "Median MT Immunogenicity Percentile"],
     "presentation_pct": ["Best MT Presentation Percentile",
                          "Median MT Presentation Percentile"],
+    # Raw per-method scores (P0-1 immunogenicity layer). Additive; NA-safe
+    # when a method was not run or pVACtools emitted NA for this row.
+    "immuno_method": ["Best MT Immunogenicity Percentile Method"],
+    "prime_im_score": ["PRIME MT Immunogenicity Score"],
+    "bigmhc_im_score": ["BigMHC_IM MT Immunogenicity Score"],
+    "bigmhc_el_score": ["BigMHC_EL MT Presentation Score"],
+    "mixmhcpred_score": ["MixMHCpred MT Binding Score"],
     "normal_vaf": ["Normal VAF"],
     "normal_depth": ["Normal Depth"],
 }
@@ -274,6 +302,58 @@ class BestPerKey:
         return list(self.best.values())
 
 
+def _immuno_summary(cands1):
+    """Cohort-concatenable rows for the immunogenicity layer (P0-1).
+
+    Counts how many MHC-I unique candidates carry a raw score from each of
+    the newly wired predictors, and how many carry any immunogenicity
+    percentile. Purely additive; a predictor that was not run reports 0 with
+    an explicit detail, never silence."""
+    def nonna(col):
+        return sum(1 for r in cands1 if _isnum(r.get(col)))
+
+    methods = {}
+    for r in cands1:
+        m = (r.get("immuno_method") or "").strip()
+        if m:
+            methods[m] = methods.get(m, 0) + 1
+    winning = (", ".join(f"{k}:{v}" for k, v in sorted(methods.items()))
+               or "none")
+    return [
+        {"class": "neoantigen", "metric": "immuno_predictor_count",
+         "value": sum(1 for r in cands1 if _isnum(r.get("immuno_pct"))),
+         "detail": "MHC-I unique epitopes with a Best/Median MT Immunogenicity "
+                   "Percentile. NOTE: pVACtools emits this percentile for PRIME "
+                   "only (BigMHC is reported as a raw score, no percentile), so "
+                   "the winning method is PRIME whenever present; the BigMHC_IM "
+                   "view is flag_immuno_bigmhc. winning-method tally: "
+                   f"{winning}"},
+        {"class": "neoantigen", "metric": "prime_im_score_count",
+         "value": nonna("prime_im_score"),
+         "detail": "MHC-I unique epitopes with a PRIME MT Immunogenicity Score"},
+        {"class": "neoantigen", "metric": "bigmhc_im_score_count",
+         "value": nonna("bigmhc_im_score"),
+         "detail": "MHC-I unique epitopes with a BigMHC_IM MT Immunogenicity "
+                   "Score"},
+        {"class": "neoantigen", "metric": "bigmhc_el_score_count",
+         "value": nonna("bigmhc_el_score"),
+         "detail": "MHC-I unique epitopes with a BigMHC_EL MT Presentation "
+                   "Score"},
+        {"class": "neoantigen", "metric": "mixmhcpred_score_count",
+         "value": nonna("mixmhcpred_score"),
+         "detail": "MHC-I unique epitopes with a MixMHCpred MT Binding Score"},
+        {"class": "neoantigen", "metric": "flag_immuno_bigmhc_count",
+         "value": sum(1 for r in cands1 if r.get("flag_immuno_bigmhc") == "1"),
+         "detail": "MHC-I unique epitopes with BigMHC_IM raw score >= the "
+                   "BigMHC_IM cutoff (the percentile-free BigMHC_IM view)"},
+        {"class": "neoantigen", "metric": "flag_immuno_consensus_count",
+         "value": sum(1 for r in cands1
+                      if r.get("flag_immuno_consensus") == "1"),
+         "detail": "MHC-I unique epitopes flagged immunogenic by PRIME "
+                   "percentile OR BigMHC_IM raw score (either-hit consensus)"},
+    ]
+
+
 def annotate_flags(r, args):
     """Add the non-destructive annotation flags (1/0, or NA when the source
     column is absent/unparseable). Never drops a row."""
@@ -298,6 +378,19 @@ def annotate_flags(r, args):
     r["flag_immunogenic"] = ("NA" if not _isnum(ip)
                              else ("1" if float(ip) <= args.immuno_cutoff
                                    else "0"))
+    # Parallel, non-destructive immunogenicity views (see IMMUNO_CAND_COLS).
+    # BigMHC_IM is a probability-like score (higher = more immunogenic), so its
+    # cutoff is a LOWER bound -- the opposite direction to the PRIME percentile.
+    bi = r.get("bigmhc_im_score")
+    r["flag_immuno_bigmhc"] = ("NA" if not _isnum(bi)
+                               else ("1" if float(bi) >= args.bigmhc_im_cutoff
+                                     else "0"))
+    if r["flag_immunogenic"] == "NA" and r["flag_immuno_bigmhc"] == "NA":
+        r["flag_immuno_consensus"] = "NA"
+    else:
+        r["flag_immuno_consensus"] = (
+            "1" if "1" in (r["flag_immunogenic"],
+                           r["flag_immuno_bigmhc"]) else "0")
     core = [r[f] for f in PASS_ALL_FLAGS if r.get(f) != "NA"]
     r["pass_all"] = "1" if (core and all(v == "1" for v in core)) else "0"
 
@@ -336,6 +429,11 @@ def main():
                     help="flag_percentile cutoff (%% rank)")
     ap.add_argument("--immuno-cutoff", type=float, default=2.0,
                     help="flag_immunogenic cutoff (immunogenicity %% rank)")
+    ap.add_argument("--bigmhc-im-cutoff", type=float, default=0.5,
+                    help="flag_immuno_bigmhc cutoff on the BigMHC_IM raw score "
+                         "(a probability-like score: >= this value is "
+                         "immunogenic; default 0.5 = the model's own decision "
+                         "boundary)")
     ap.add_argument("--expr-tpm", type=float, default=1.0)
     ap.add_argument("--predictors", default="MHCflurry")
     ap.add_argument("--class2-predictors", default="MHCnuggetsII MixMHC2pred")
@@ -356,7 +454,7 @@ def main():
     class2_rows = []
     class2_produced = False
     if args.pvac_tsv_class2 and os.path.exists(args.pvac_tsv_class2):
-        class2_rows = read_table(args.pvac_tsv_class2)
+        class2_rows = list(iter_table(args.pvac_tsv_class2, required=False))
         class2_produced = bool(class2_rows)
     cands2 = BestPerKey()
     for r in class2_rows:
@@ -541,6 +639,9 @@ def main():
         {"class": "neoantigen", "metric": "class2_pass_all_count",
          "value": n2_pass_all,
          "detail": "MHC-II unique epitopes passing every core flag"},
+    ]
+    summary += _immuno_summary(cands1)
+    summary += [
         {"class": "neoantigen", "metric": "mode", "value": args.mode,
          "detail": mode_caveat},
     ]
@@ -558,7 +659,8 @@ def main():
                       f"fraction, not absent expression; {n_not_found} gene"
                       f"s absent from the matrix (explicit note, not silent "
                       f"zero)"})
-    out_cand_cols = CAND_COLS + FLAG_COLS + (SCRNA_CAND_COLS if corr else [])
+    out_cand_cols = (CAND_COLS + FLAG_COLS + IMMUNO_CAND_COLS
+                     + (SCRNA_CAND_COLS if corr else []))
 
     with open(args.out_summary, "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=SUMMARY_COLS, delimiter="\t",
@@ -608,6 +710,14 @@ def main():
                      f"expression**; per-cluster breakdown is for eyeballing "
                      f"concentration, no cluster is labeled malignant\n")
         fh.write(f"- Annotation flags: {flag_caveat}\n")
+        fh.write(f"- Immunogenicity: `flag_immunogenic` uses the PRIME (Best MT) "
+                 f"immunogenicity percentile <= {args.immuno_cutoff:g} -- "
+                 f"pVACtools emits that percentile for PRIME only, so this flag "
+                 f"is the PRIME view. Two parallel, non-destructive views are "
+                 f"also written: `flag_immuno_bigmhc` (BigMHC_IM raw score >= "
+                 f"{args.bigmhc_im_cutoff:g}) and `flag_immuno_consensus` "
+                 f"(either-hit); raw per-predictor scores are in the "
+                 f"`*_im_score`/`*_el_score`/`mixmhcpred_score` columns.\n")
         fh.write(f"- Predictors: MHC-I {args.predictors}; MHC-II "
                  f"{args.class2_predictors} (free/open). Note: {class2_note}.\n")
         fh.write(f"- Caveat: {mode_caveat}\n\n")

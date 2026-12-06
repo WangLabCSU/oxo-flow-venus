@@ -16,8 +16,8 @@ one patient-level cross-evidence page:
                                 WES/panel convention; header-only for
                                 tumor-only cohorts)
   report/neoantigen_cohort.tsv - per-sample neoantigen burden pivot
-                                (collect_neoantigen.py; header-only for
-                                paired cohorts, see rules/report.oxoflow)
+                                (collect_neoantigen.py; populated in both tumor-only
+                                and paired cohorts, see rules/report.oxoflow)
 
 Status flags reuse the exact conventions already rendered by
 clinical_report.py -- TMB-H at the FDA label threshold (>= 13 mut/Mb
@@ -116,7 +116,7 @@ def join(cohort_rows: list[dict], msi_rows: list[dict],
     # and keeping the first row is deterministic, unlike last-wins.
     cohort: dict[str, dict] = {}
     for row in cohort_rows:
-        sample = (row.get("tmb_sample_id") or "").strip()
+        sample = (row.get("tmb_sample_id") or row.get("sample") or "").strip()
         if sample:
             cohort.setdefault(patient_of(sample), row)
     msi: dict[str, dict] = {}
@@ -259,14 +259,13 @@ def write_md(path: str, rows: list[dict], suffixes: str,
     else:
         lines += [
             f"- MSI: {n_msi} sample(s) with status"
-            "  (BH-corrected, paired-normal MSIsensor-pro);"
+            " (BH-corrected, paired-normal MSIsensor-pro);"
             f" {n_msih} flagged MSI-H under either convention.",
         ]
     if neo_header_only:
         lines += [
             "- Neoantigen burden: header-only"
-            " `report/neoantigen_cohort.tsv` (the neoantigen module is"
-            " gated to tumor-only cohorts, venus#31), so every neoantigen"
+            " `report/neoantigen_cohort.tsv`, so every neoantigen"
             f" cell below is honestly `{NOT_AVAILABLE}`.",
         ]
     elif n_neo == 0:

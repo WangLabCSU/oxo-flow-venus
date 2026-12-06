@@ -178,8 +178,8 @@ oncokb_token_file = ""
 # is the v2.0.2 binary in mixmhc2pred_dir. neo_predictors stays the class-I-only
 # list for the pVACfuse rules and for the report's MHC-I provenance string;
 # neo_predictors_seq is what pvacseq consumes (class-II-inclusive).
-neo_predictors = "MHCflurry"
-neo_predictors_seq = "MHCflurry MHCnuggetsII MixMHC2pred"
+neo_predictors = "MHCflurry MixMHCpred PRIME BigMHC_EL BigMHC_IM"
+neo_predictors_seq = "MHCflurry MixMHCpred PRIME BigMHC_EL BigMHC_IM MHCnuggetsII MixMHC2pred"
 neo_class_ii_epitope_len = 15
 neo_binding_nm = 500
 neo_min_alleles = 2
@@ -188,6 +188,9 @@ mhcflurry_data_dir = "/home/data/reference/mhcflurry_data"
 # MixMHC2pred v2.0.2 (free for all use) — predict() resolves the literal
 # binary "MixMHC2pred_unix" from PATH; on the pvac PATH line below.
 mixmhc2pred_dir = "/home/data/reference/MixMHC2pred-2.0"
+
+prime_dir = "/home/data/reference/PRIME-2.1"
+mixmhcpred_dir = "/home/data/reference/MixMHCpred-3.0"
 # The pvac pixi env's own bin dir: MHCnuggets II's predict() shells out to the
 # literal command "python", which must resolve to the pvac env interpreter.
 pvac_env_bin = "envs/pvac/.pixi/envs/default/bin"

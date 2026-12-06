@@ -145,7 +145,7 @@ shell = """
 mkdir -p neoantigen/{pair_id} logs && \
 rm -rf neoantigen/{pair_id}/run && \
 export MHCFLURRY_DATA_DIR={config.mhcflurry_data_dir} && \
-export PATH={config.mixmhc2pred_dir}:{config.pvac_env_bin}:$PATH && \
+export PATH={config.bigmhc_shim_dir}:{config.prime_dir}:{config.mixmhcpred_dir}:{config.mixmhc2pred_dir}:{config.pvac_env_bin}:$PATH && \
 python {config.venus_tools}/pvac_alleles.py \
     --alleles-tsv {input[1]} --min-alleles {config.neo_min_alleles} \
     --class-ii-alleles \
@@ -162,11 +162,11 @@ pvacseq run {input[0]} {experiment} "$ALLELES" \
     --top-score-metric lowest \
     --n-threads {threads} \
     $PURITY_ARG \
-    > {log} 2>&1 && \
-cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.filtered.tsv {output[0]} && \
-cp neoantigen/{pair_id}/run/MHC_Class_II/{experiment}.MHC_II.filtered.tsv {output[2]} 2>/dev/null || : > {output[2]} ; \
-cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.all_epitopes.tsv {output[3]} && \
-cp neoantigen/{pair_id}/run/MHC_Class_II/{experiment}.MHC_II.all_epitopes.tsv {output[4]} 2>/dev/null || : > {output[4]}
+    > {log} 2>&1 || { rc=$?; echo "pvacseq failed rc=$rc (see {log})" >&2; exit $rc; } ; \
+cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.filtered.tsv {output[0]} || exit 1 ; \
+( cp neoantigen/{pair_id}/run/MHC_Class_II/{experiment}.MHC_II.filtered.tsv {output[2]} 2>/dev/null || : > {output[2]} ) ; \
+cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.all_epitopes.tsv {output[3]} || exit 1 ; \
+( cp neoantigen/{pair_id}/run/MHC_Class_II/{experiment}.MHC_II.all_epitopes.tsv {output[4]} 2>/dev/null || : > {output[4]} )
 """
 
 # Paired twin of pvacseq_run: same output paths, complementary gate. Two
@@ -220,7 +220,7 @@ shell = """
 mkdir -p neoantigen/{pair_id} logs && \
 rm -rf neoantigen/{pair_id}/run && \
 export MHCFLURRY_DATA_DIR={config.mhcflurry_data_dir} && \
-export PATH={config.mixmhc2pred_dir}:{config.pvac_env_bin}:$PATH && \
+export PATH={config.bigmhc_shim_dir}:{config.prime_dir}:{config.mixmhcpred_dir}:{config.mixmhc2pred_dir}:{config.pvac_env_bin}:$PATH && \
 python {config.venus_tools}/pvac_alleles.py \
     --alleles-tsv {input[1]} --min-alleles {config.neo_min_alleles} \
     --class-ii-alleles \
@@ -239,11 +239,11 @@ pvacseq run {input[0]} {experiment} "$ALLELES" \
     --top-score-metric lowest \
     --n-threads {threads} \
     $PURITY_ARG \
-    > {log} 2>&1 && \
-cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.filtered.tsv {output[0]} && \
-cp neoantigen/{pair_id}/run/MHC_Class_II/{experiment}.MHC_II.filtered.tsv {output[2]} 2>/dev/null || : > {output[2]} ; \
-cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.all_epitopes.tsv {output[3]} && \
-cp neoantigen/{pair_id}/run/MHC_Class_II/{experiment}.MHC_II.all_epitopes.tsv {output[4]} 2>/dev/null || : > {output[4]}
+    > {log} 2>&1 || { rc=$?; echo "pvacseq failed rc=$rc (see {log})" >&2; exit $rc; } ; \
+cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.filtered.tsv {output[0]} || exit 1 ; \
+( cp neoantigen/{pair_id}/run/MHC_Class_II/{experiment}.MHC_II.filtered.tsv {output[2]} 2>/dev/null || : > {output[2]} ) ; \
+cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.all_epitopes.tsv {output[3]} || exit 1 ; \
+( cp neoantigen/{pair_id}/run/MHC_Class_II/{experiment}.MHC_II.all_epitopes.tsv {output[4]} 2>/dev/null || : > {output[4]} )
 """
 
 # Per-patient burden report: candidates TSV + long summary + markdown, with
@@ -390,6 +390,7 @@ shell = """
 mkdir -p neoantigen/{pair_id} logs && \
 rm -rf neoantigen/{pair_id}/fuse_run && \
 export MHCFLURRY_DATA_DIR={config.mhcflurry_data_dir} && \
+export PATH={config.bigmhc_shim_dir}:{config.prime_dir}:{config.mixmhcpred_dir}:{config.mixmhc2pred_dir}:{config.pvac_env_bin}:$PATH && \
 python {config.venus_tools}/manta_to_arriba.py \
     --vcf {input[0]} \
     --gencode {config.gencode_gtf} \
@@ -443,6 +444,7 @@ shell = """
 mkdir -p neoantigen/{pair_id} logs && \
 rm -rf neoantigen/{pair_id}/fuse_run && \
 export MHCFLURRY_DATA_DIR={config.mhcflurry_data_dir} && \
+export PATH={config.bigmhc_shim_dir}:{config.prime_dir}:{config.mixmhcpred_dir}:{config.mixmhc2pred_dir}:{config.pvac_env_bin}:$PATH && \
 python {config.venus_tools}/manta_to_arriba.py \
     --vcf {input[0]} \
     --gencode {config.gencode_gtf} \
