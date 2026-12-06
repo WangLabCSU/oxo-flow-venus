@@ -191,6 +191,10 @@ mixmhc2pred_dir = "/home/data/reference/MixMHC2pred-2.0"
 
 prime_dir = "/home/data/reference/PRIME-2.1"
 mixmhcpred_dir = "/home/data/reference/MixMHCpred-3.0"
+# BigMHC is invoked by the bare name "bigmhc_predict" over PATH; this dir
+# holds the memory/CPU-bound shim wrapper that shadows the pvac env binary
+# (see rules/neoantigen.oxoflow PATH wiring).
+bigmhc_shim_dir = "/home/data/reference/bin"
 # The pvac pixi env's own bin dir: MHCnuggets II's predict() shells out to the
 # literal command "python", which must resolve to the pvac env interpreter.
 pvac_env_bin = "envs/pvac/.pixi/envs/default/bin"
