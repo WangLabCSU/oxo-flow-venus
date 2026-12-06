@@ -1244,5 +1244,68 @@ class IcbLinkageTest(unittest.TestCase):
                              il.TMB_STATUS_H)
 
 
+    def test_pmmr_wording_is_not_icb_match(self):
+        # MAJOR (review #1): the proficient wording is the ABSENCE of
+        # the dMMR signal -- a pMMR / "mismatch repair proficient"
+        # biomarker row must NOT be caught as an ICB match. Only the
+        # deficient forms are markers.
+        for bm in ("mismatch repair proficient", "pMMR",
+                   "MMR intact", "mismatch repair competent"):
+            self.assertFalse(il._is_icb_row({"biomarker": bm}), bm)
+        for bm in ("mismatch repair deficient", "dMMR",
+                   "MMR deficient", "deficient MMR",
+                   "deficient mismatch repair",
+                   "mismatch repair deficiency"):
+            self.assertTrue(il._is_icb_row({"biomarker": bm}), bm)
+
+    def test_hyphenless_and_lag3_agents_are_caught(self):
+        # MINOR (review #3): punctuation-insensitive normalization so
+        # anti-PD1 / anti-PDL1 / anti-CTLA4 (no hyphens) and the LAG-3
+        # agent relatlimab are matched.
+        for t in ("anti-PD1", "anti-PDL1", "anti-CTLA4",
+                  "relatlimab", "anti-LAG-3"):
+            self.assertTrue(il._is_icb_row({"therapy": t}), t)
+        # and the anti-PDGFR guard still holds under normalization
+        self.assertFalse(il._is_icb_row({"therapy": "Anti-PDGFR"}))
+
+    def test_blank_tmb_cell_is_not_a_schema_fault(self):
+        # MAJOR (review #2): the TMB column is present but one cell is
+        # empty -> a per-cell gap (tmb_not_available), never the
+        # schema-level tmb_column_missing.
+        with tempfile.TemporaryDirectory() as tmp:
+            rows, _md = self.run_join(
+                tmp,
+                "sample\ttmb_sample_id\ttmb_tmb_mut_per_mb\n"
+                "Pt01\tPt01-TD\t\n"
+                "Pt02\tPt02-TD\t9.0\n",
+                self.MSI, self.NEO)
+            by = {r["sample"]: r for r in rows}
+            self.assertIn("tmb_not_available", by["Pt01"]["note"])
+            self.assertNotIn("tmb_column_missing", by["Pt01"]["note"])
+            self.assertEqual(by["Pt01"]["tmb_coding_mut_per_mb"],
+                             "not_available")
+            # a populated cell on a sibling row is unaffected
+            self.assertEqual(by["Pt02"]["tmb_coding_mut_per_mb"],
+                             "9.0")
+            self.assertNotIn("tmb", by["Pt02"]["note"])
+
+    def test_duplicate_msi_and_neo_rows_keep_first(self):
+        # N1: first-wins dedup on every side, not just the cohort side.
+        with tempfile.TemporaryDirectory() as tmp:
+            msi = self.MSI + (
+                "Pt01-TD\t5000\t5000\t99\t0.99\t99\t0.99\t1"
+                "\tfalse\tMSS\tMSS\n")
+            neo = self.NEO + (
+                "Pt01\t13\t6\t263\t261\t999\t999\t138\t99"
+                "\tMHCflurry\tnote\n")
+            rows, _md = self.run_join(tmp, self.COHORT, msi, neo)
+            by = {r["sample"]: r for r in rows}
+            self.assertEqual(by["Pt01"]["msi_status_wgs"], "MSI-H")
+            self.assertEqual(by["Pt01"]["neo_burden_strong_500nM"],
+                             "20")
+            self.assertEqual(by["Pt01"]["neo_frameshift_neoantigens"],
+                             "2")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

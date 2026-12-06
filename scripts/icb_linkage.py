@@ -82,14 +82,14 @@ TMB_STATUS_LEGACY = "TMB 10-<13 (legacy high-TMB context, not FDA label)"
 TMB_STATUS_NOT_HIGH = "not_high"
 
 # Immune-checkpoint markers for the additive clinical leg. Matched
-# case-insensitively as substrings against the therapy name, the biomarker
-# string and the target/context column of clinical_therapies_cohort.tsv.
-# The bare pd-1 / pd-l1 / ctla-4 tokens already cover the anti-PD-1 /
-# anti-PD-L1 / anti-CTLA-4 spellings ("pd-1" is a substring of
-# "anti-pd-1"), so there is deliberately no "anti-pd" entry -- it would
+# case-insensitively after stripping every non-alphanumeric character
+# (see _norm), so anti-PD-1 / anti-PD1 / anti-PDL1 / anti-CTLA-4 all
+# collapse to one form. The bare pd1 / pdl1 / ctla4 tokens already
+# cover the anti-* and hyphen-less spellings ("pd1" is a substring of
+# "antipd1"), so there is deliberately no "anti-pd" entry -- it would
 # also match anti-PDGFR and the like. The NMPA-approved Chinese
-# PD-1/PD-L1 agents are listed explicitly because their names share no
-# stem with the Western ones.
+# PD-1/PD-L1 agents and the LAG-3 agent relatlimab are listed
+# explicitly because their names share no stem with the Western ones.
 ICB_THERAPY_MARKERS = (
     "immune checkpoint inhibitor", "checkpoint inhibitor",
     "pembrolizumab", "nivolumab", "cemiplimab", "dostarlimab",
@@ -97,10 +97,17 @@ ICB_THERAPY_MARKERS = (
     "tremelimumab", "retifanlimab", "zimberelimab", "balstilimab",
     "toripalimab", "sintilimab", "camrelizumab", "tislelizumab",
     "serplulimab", "adebrelimab", "sugemalimab", "penpulimab",
-    "envafolimab", "pd-1", "pd-l1", "ctla-4",
+    "envafolimab", "relatlimab", "pd-1", "pd-l1", "ctla-4",
+    "lag-3",
 )
+# dMMR is the ICB-relevant state; the proficient wording (pMMR /
+# "mismatch repair proficient") is the ABSENCE of the signal, so the
+# bare "mismatch repair" substring is deliberately NOT a marker -- it
+# would false-positive every pMMR row as ICB-matched.
 ICB_BIOMARKER_MARKERS = (
-    "tmb-h", "msi-h", "dmmr", "mismatch repair",
+    "tmb-h", "msi-h", "dmmr", "mmr deficien",
+    "mismatch repair deficien", "deficient mismatch repair",
+    "deficient mmr",
 )
 
 
@@ -115,6 +122,17 @@ def cell(row: dict | None, key: str) -> str | None:
         return None
     value = (row.get(key) or "").strip()
     return value or None
+
+
+def _norm(text: str) -> str:
+    """Lowercase and drop every non-alphanumeric so that anti-PD-1,
+    anti-PD1, anti-PDL1 and anti-CTLA-4 all collapse to one form."""
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+_ICB_THERAPY_MARKERS_NORM = tuple(_norm(m) for m in ICB_THERAPY_MARKERS)
+_ICB_BIOMARKER_MARKERS_NORM = tuple(
+    _norm(m) for m in ICB_BIOMARKER_MARKERS)
 
 
 def tmb_status_of(tmb: str | None) -> str | None:
@@ -137,12 +155,11 @@ def msi_flagged(status: str | None) -> bool:
 
 
 def _is_icb_row(row: dict) -> bool:
-    blob = " ".join(
+    norm = _norm(" ".join(
         (row.get(k) or "") for k in
-        ("therapy", "biomarker", "target_or_context")
-    ).lower()
-    return any(m in blob for m in ICB_THERAPY_MARKERS) or \
-        any(m in blob for m in ICB_BIOMARKER_MARKERS)
+        ("therapy", "biomarker", "target_or_context")))
+    return any(m in norm for m in _ICB_THERAPY_MARKERS_NORM) or \
+        any(m in norm for m in _ICB_BIOMARKER_MARKERS_NORM)
 
 
 def collect_icb(therapy_rows: list[dict], suffixes: str) -> dict[str, dict]:
@@ -179,7 +196,7 @@ def collect_icb(therapy_rows: list[dict], suffixes: str) -> dict[str, dict]:
 
 def join(cohort_rows: list[dict], msi_rows: list[dict],
          neo_rows: list[dict], icb_by_patient: dict[str, dict],
-         suffixes: str) -> list[dict]:
+         suffixes: str, cohort_has_tmb_col: bool = True) -> list[dict]:
     suffix_re = re.compile(r"-(" + "|".join(suffixes.split(",")) + r")$")
 
     def patient_of(sample: str) -> str:
@@ -219,9 +236,16 @@ def join(cohort_rows: list[dict], msi_rows: list[dict],
         fs = cell(n, "frameshift_neoantigens")
         notes = []
         if c is None:
+            # Patient absent from the cohort summary entirely.
             notes.append("tmb_not_available")
-        elif tmb is None:
+        elif not cohort_has_tmb_col:
+            # Present but the summary table carries no TMB column at
+            # all -- a schema-level gap, decided from the header.
             notes.append("tmb_column_missing")
+        elif tmb is None:
+            # Column present but this cell is empty: a per-cell gap
+            # (e.g. low callable territory), not a schema fault.
+            notes.append("tmb_not_available")
         if m is None:
             notes.append("msi_not_available")
         if n is None:
@@ -317,7 +341,7 @@ def write_md(path: str, rows: list[dict], suffixes: str,
         f" -{suffixes.replace(',', '/-')} stripped) so the patient-level"
         " TMB table joins the pair-level MSI / neoantigen / therapy"
         " tables.",
-        f"Missing values are the explicit sentinel `{NOT_AVAILABLE}` --"
+        f"- Missing values are the explicit sentinel `{NOT_AVAILABLE}` --"
         " never a silent blank.",
         "",
         "## Data availability",
@@ -455,7 +479,7 @@ def main_with_args(argv: list[str]) -> int:
         header = next(csv.reader(fh, delimiter="\t"), [])
     cohort_has_tmb_col = TMB_COL_CODING in header
     joined = join(cohort_rows, msi_rows, neo_rows, icb_by_patient,
-                  args.suffixes)
+                  args.suffixes, cohort_has_tmb_col=cohort_has_tmb_col)
     write_tsv(args.out_tsv, joined)
     write_md(args.out_md, joined, str(args.suffixes),
              cohort_has_tmb_col=cohort_has_tmb_col,
