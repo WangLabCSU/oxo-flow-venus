@@ -84,11 +84,20 @@ TMB_STATUS_NOT_HIGH = "not_high"
 # Immune-checkpoint markers for the additive clinical leg. Matched
 # case-insensitively as substrings against the therapy name, the biomarker
 # string and the target/context column of clinical_therapies_cohort.tsv.
+# The bare pd-1 / pd-l1 / ctla-4 tokens already cover the anti-PD-1 /
+# anti-PD-L1 / anti-CTLA-4 spellings ("pd-1" is a substring of
+# "anti-pd-1"), so there is deliberately no "anti-pd" entry -- it would
+# also match anti-PDGFR and the like. The NMPA-approved Chinese
+# PD-1/PD-L1 agents are listed explicitly because their names share no
+# stem with the Western ones.
 ICB_THERAPY_MARKERS = (
     "immune checkpoint inhibitor", "checkpoint inhibitor",
     "pembrolizumab", "nivolumab", "cemiplimab", "dostarlimab",
     "atezolizumab", "durvalumab", "avelumab", "ipilimumab",
-    "tremelimumab", "pd-1", "pd-l1", "ctla-4", "anti-pd",
+    "tremelimumab", "retifanlimab", "zimberelimab", "balstilimab",
+    "toripalimab", "sintilimab", "camrelizumab", "tislelizumab",
+    "serplulimab", "adebrelimab", "sugemalimab", "penpulimab",
+    "envafolimab", "pd-1", "pd-l1", "ctla-4",
 )
 ICB_BIOMARKER_MARKERS = (
     "tmb-h", "msi-h", "dmmr", "mismatch repair",

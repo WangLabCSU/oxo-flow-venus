@@ -1194,6 +1194,20 @@ class IcbLinkageTest(unittest.TestCase):
             self.assertEqual(
                 rows[1]["clinical_icb_therapies"], "not_available")
 
+    def test_icb_marker_matching_has_no_anti_pd_false_positive(self):
+        # m1: the bare pd-1 / pd-l1 / ctla-4 tokens already cover the
+        # anti-* spellings, so there is no "anti-pd" marker -- an
+        # anti-PDGFR row must not be mistaken for a checkpoint inhibitor.
+        # Chinese (NMPA) PD-1/PD-L1 agents are matched by explicit name.
+        for therapy in ("pembrolizumab", "anti-PD-1 antibody", "anti-PD-L1",
+                        "anti-CTLA-4", "toripalimab", "sintilimab",
+                        "camrelizumab", "tislelizumab", "envafolimab"):
+            self.assertTrue(il._is_icb_row({"therapy": therapy}), therapy)
+        for therapy in ("Anti-PDGFR antibody", "imatinib", "Cetuximab"):
+            self.assertFalse(il._is_icb_row({"therapy": therapy}), therapy)
+        self.assertTrue(il._is_icb_row({"biomarker": "TMB-H (FDA >=13)"}))
+        self.assertTrue(il._is_icb_row({"biomarker": "MSI-H"}))
+
     def test_biomarker_worded_icb_row_is_caught(self):
         # A row with no ICB-agent name in the therapy field but a TMB-H /
         # MSI-H biomarker is still an ICB-relevant match (biomarker markers).
