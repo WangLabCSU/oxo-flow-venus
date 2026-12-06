@@ -155,11 +155,15 @@ def msi_flagged(status: str | None) -> bool:
 
 
 def _is_icb_row(row: dict) -> bool:
-    norm = _norm(" ".join(
-        (row.get(k) or "") for k in
-        ("therapy", "biomarker", "target_or_context")))
-    return any(m in norm for m in _ICB_THERAPY_MARKERS_NORM) or \
-        any(m in norm for m in _ICB_BIOMARKER_MARKERS_NORM)
+    # Normalize each field on its own and match markers against each
+    # field separately: concatenating fields first could splice two
+    # unrelated values into a marker token (e.g. biomarker "TMB" +
+    # target "H" -> "tmbh" matching "tmb-h").
+    fields = [_norm(row.get(k) or "") for k in
+              ("therapy", "biomarker", "target_or_context")]
+    return any(
+        m in f for f in fields for m in _ICB_THERAPY_MARKERS_NORM) or \
+        any(m in f for f in fields for m in _ICB_BIOMARKER_MARKERS_NORM)
 
 
 def collect_icb(therapy_rows: list[dict], suffixes: str) -> dict[str, dict]:
