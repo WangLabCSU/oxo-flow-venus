@@ -234,7 +234,7 @@ class NeoantigenReport(unittest.TestCase):
             _, _, md = run_report(
                 tmp, "", "T1\tA\tHLA-A*02:01\tHLA-A*24:02\n")
             self.assertIn("germline", md)
-            self.assertIn("not run in P0", md)
+            self.assertIn("not produced", md)
             self.assertNotIn("5-14%", md)  # audit M6: unsourced number gone
 
 
@@ -990,7 +990,9 @@ class IcbLinkageTest(unittest.TestCase):
     conventions (TMB-H FDA >=13 kept separate from 10-<13 legacy; MSI
     wgs/wes side by side), patient-key normalization (-TD stripped),
     header-only MSI (tumor-only) and header-only neoantigen (paired),
-    a cohort summary without the TMB column, and fully empty inputs.
+    a cohort summary without the TMB column, the clinical ICB leg
+    (curated checkpoint-therapy matches as a fourth side), and empty
+    inputs.
     """
 
     COHORT = (
@@ -1051,7 +1053,7 @@ class IcbLinkageTest(unittest.TestCase):
             self.assertEqual(pt01["msi_bh_pct"], "0.08")
             self.assertEqual(pt01["neo_burden_strong_500nM"], "20")
             self.assertEqual(pt01["neo_frameshift_neoantigens"], "2")
-            self.assertEqual(pt01["note"], "")
+            self.assertEqual(pt01["note"], "clinical_icb_not_available")
             pt02 = rows[1]
             # 11.2 mut/Mb coding: legacy context wording, never a label
             self.assertEqual(pt02["tmb_status"],
@@ -1100,11 +1102,19 @@ class IcbLinkageTest(unittest.TestCase):
                 "sample\trna_sample_id\trna_total_reads\n"
                 "Pt01\tPt01-TD\t1000000\n",
                 self.MSI, self.NEO)
+            by = {r["sample"]: r for r in rows}
+            # Pt01 has a cohort row, but that table carries no TMB
+            # column -> the more specific tmb_column_missing.
+            self.assertEqual(by["Pt01"]["tmb_coding_mut_per_mb"],
+                             "not_available")
+            self.assertEqual(by["Pt01"]["tmb_status"], "not_available")
+            self.assertIn("tmb_column_missing", by["Pt01"]["note"])
+            # Pt02 is absent from the cohort summary entirely.
+            self.assertIn("tmb_not_available", by["Pt02"]["note"])
             for r in rows:
                 self.assertEqual(r["tmb_coding_mut_per_mb"],
                                  "not_available")
                 self.assertEqual(r["tmb_status"], "not_available")
-                self.assertIn("tmb_not_available", r["note"])
             self.assertIn("carries no", md)
 
     def test_empty_inputs_render_honest_page(self):
@@ -1118,6 +1128,101 @@ class IcbLinkageTest(unittest.TestCase):
             self.assertEqual(rows, [])
             self.assertIn("no cohort-summary row matched", md)
             self.assertIn("header-only", md)
+
+    THERAPIES = (
+        "pair_id\ttherapy\tbiomarker\ttarget_or_context\t"
+        "region_or_approval\n"
+        "Pt01-TD\tpembrolizumab\tTMB-H\tPD-1\tFDA traditional approval\n"
+        "Pt02-TD\timatinib\tBCR-ABL\tKIT\tFDA approval\n")
+
+    def test_clinical_icb_leg_populates_and_passes_through(self):
+        # The curated clinical ICB match is folded in as a fourth, strictly
+        # additive side: a therapy-marker row (pembrolizumab -> PD-1) fills
+        # the two ICB columns; a non-ICB therapy (imatinib -> KIT) and the
+        # unmatched patient render the not_available sentinel. The original
+        # three sides stay byte-identical to the no-therapies run.
+        with tempfile.TemporaryDirectory() as tmp:
+            therapies = os.path.join(tmp, "therapies.tsv")
+            write_tsv(therapies, self.THERAPIES)
+            base, _ = self.run_join(tmp, self.COHORT, self.MSI, self.NEO)
+            rows, md = self.run_join(
+                tmp, self.COHORT, self.MSI, self.NEO,
+                extra=["--therapies-cohort", therapies])
+            by = {r["sample"]: r for r in rows}
+            self.assertEqual(
+                by["Pt01"]["clinical_icb_therapies"], "pembrolizumab")
+            self.assertEqual(
+                by["Pt01"]["clinical_icb_approval"],
+                "FDA traditional approval")
+            for s in ("Pt02", "Pt03"):
+                self.assertEqual(
+                    by[s]["clinical_icb_therapies"], "not_available")
+                self.assertEqual(
+                    by[s]["clinical_icb_approval"], "not_available")
+                self.assertIn("clinical_icb_not_available", by[s]["note"])
+            # strictly additive: the original 11 fields are untouched
+            new_cols = ("clinical_icb_therapies", "clinical_icb_approval")
+            prev = {r["sample"]: r for r in base}
+            for s, r in by.items():
+                for k, v in prev[s].items():
+                    if k in ("note",) + new_cols:
+                        continue
+                    self.assertEqual(r[k], v, (s, k))
+            self.assertIn("Clinical ICB", md)
+
+    def test_icb_match_sorts_first_even_without_tmb_or_msi(self):
+        # Pt02 is neither TMB-H nor MSI-H; a curated ICB match alone must
+        # still lift it above the alphabetically-earlier Pt01, proving the
+        # fourth side participates in the ordering key.
+        with tempfile.TemporaryDirectory() as tmp:
+            therapies = os.path.join(tmp, "therapies.tsv")
+            write_tsv(
+                therapies,
+                "pair_id\ttherapy\ttarget_or_context\t"
+                "region_or_approval\n"
+                "Pt02-TD\tnivolumab\tPD-1\tFDA approval\n")
+            rows, _md = self.run_join(
+                tmp,
+                "sample\ttmb_sample_id\ttmb_tmb_mut_per_mb\n"
+                "Pt01\tPt01-TD\t3.0\n"
+                "Pt02\tPt02-TD\t4.0\n",
+                self.MSI_HEADER_ONLY, self.NEO,
+                extra=["--therapies-cohort", therapies])
+            self.assertEqual(rows[0]["sample"], "Pt02")
+            self.assertEqual(rows[0]["clinical_icb_therapies"], "nivolumab")
+            self.assertEqual(rows[1]["sample"], "Pt01")
+            self.assertEqual(
+                rows[1]["clinical_icb_therapies"], "not_available")
+
+    def test_icb_marker_matching_has_no_anti_pd_false_positive(self):
+        # m1: the bare pd-1 / pd-l1 / ctla-4 tokens already cover the
+        # anti-* spellings, so there is no "anti-pd" marker -- an
+        # anti-PDGFR row must not be mistaken for a checkpoint inhibitor.
+        # Chinese (NMPA) PD-1/PD-L1 agents are matched by explicit name.
+        for therapy in ("pembrolizumab", "anti-PD-1 antibody", "anti-PD-L1",
+                        "anti-CTLA-4", "toripalimab", "sintilimab",
+                        "camrelizumab", "tislelizumab", "envafolimab"):
+            self.assertTrue(il._is_icb_row({"therapy": therapy}), therapy)
+        for therapy in ("Anti-PDGFR antibody", "imatinib", "Cetuximab"):
+            self.assertFalse(il._is_icb_row({"therapy": therapy}), therapy)
+        self.assertTrue(il._is_icb_row({"biomarker": "TMB-H (FDA >=13)"}))
+        self.assertTrue(il._is_icb_row({"biomarker": "MSI-H"}))
+
+    def test_biomarker_worded_icb_row_is_caught(self):
+        # A row with no ICB-agent name in the therapy field but a TMB-H /
+        # MSI-H biomarker is still an ICB-relevant match (biomarker markers).
+        with tempfile.TemporaryDirectory() as tmp:
+            therapies = os.path.join(tmp, "therapies.tsv")
+            write_tsv(
+                therapies,
+                "pair_id\ttherapy\tbiomarker\tregion_or_approval\n"
+                "Pt03-TD\tenvafolimab\tMSI-H\tNMPA approval\n")
+            rows, _md = self.run_join(
+                tmp, self.COHORT, self.MSI, self.NEO,
+                extra=["--therapies-cohort", therapies])
+            by = {r["sample"]: r for r in rows}
+            self.assertEqual(
+                by["Pt03"]["clinical_icb_therapies"], "envafolimab")
 
     def test_duplicate_patient_keeps_first_row(self):
         # N1 fix: dedup must be first-wins (setdefault) everywhere,
@@ -1137,6 +1242,69 @@ class IcbLinkageTest(unittest.TestCase):
                              "13.5")
             self.assertEqual(by_sample["Pt01"]["tmb_status"],
                              il.TMB_STATUS_H)
+
+
+    def test_pmmr_wording_is_not_icb_match(self):
+        # MAJOR (review #1): the proficient wording is the ABSENCE of
+        # the dMMR signal -- a pMMR / "mismatch repair proficient"
+        # biomarker row must NOT be caught as an ICB match. Only the
+        # deficient forms are markers.
+        for bm in ("mismatch repair proficient", "pMMR",
+                   "MMR intact", "mismatch repair competent"):
+            self.assertFalse(il._is_icb_row({"biomarker": bm}), bm)
+        for bm in ("mismatch repair deficient", "dMMR",
+                   "MMR deficient", "deficient MMR",
+                   "deficient mismatch repair",
+                   "mismatch repair deficiency"):
+            self.assertTrue(il._is_icb_row({"biomarker": bm}), bm)
+
+    def test_hyphenless_and_lag3_agents_are_caught(self):
+        # MINOR (review #3): punctuation-insensitive normalization so
+        # anti-PD1 / anti-PDL1 / anti-CTLA4 (no hyphens) and the LAG-3
+        # agent relatlimab are matched.
+        for t in ("anti-PD1", "anti-PDL1", "anti-CTLA4",
+                  "relatlimab", "anti-LAG-3"):
+            self.assertTrue(il._is_icb_row({"therapy": t}), t)
+        # and the anti-PDGFR guard still holds under normalization
+        self.assertFalse(il._is_icb_row({"therapy": "Anti-PDGFR"}))
+
+    def test_blank_tmb_cell_is_not_a_schema_fault(self):
+        # MAJOR (review #2): the TMB column is present but one cell is
+        # empty -> a per-cell gap (tmb_not_available), never the
+        # schema-level tmb_column_missing.
+        with tempfile.TemporaryDirectory() as tmp:
+            rows, _md = self.run_join(
+                tmp,
+                "sample\ttmb_sample_id\ttmb_tmb_mut_per_mb\n"
+                "Pt01\tPt01-TD\t\n"
+                "Pt02\tPt02-TD\t9.0\n",
+                self.MSI, self.NEO)
+            by = {r["sample"]: r for r in rows}
+            self.assertIn("tmb_not_available", by["Pt01"]["note"])
+            self.assertNotIn("tmb_column_missing", by["Pt01"]["note"])
+            self.assertEqual(by["Pt01"]["tmb_coding_mut_per_mb"],
+                             "not_available")
+            # a populated cell on a sibling row is unaffected
+            self.assertEqual(by["Pt02"]["tmb_coding_mut_per_mb"],
+                             "9.0")
+            self.assertNotIn("tmb", by["Pt02"]["note"])
+
+    def test_duplicate_msi_and_neo_rows_keep_first(self):
+        # N1: first-wins dedup on every side, not just the cohort side.
+        with tempfile.TemporaryDirectory() as tmp:
+            msi = self.MSI + (
+                "Pt01-TD\t5000\t5000\t99\t0.99\t99\t0.99\t1"
+                "\tfalse\tMSS\tMSS\n")
+            neo = self.NEO + (
+                "Pt01\t13\t6\t263\t261\t999\t999\t138\t99"
+                "\tMHCflurry\tnote\n")
+            rows, _md = self.run_join(tmp, self.COHORT, msi, neo)
+            by = {r["sample"]: r for r in rows}
+            self.assertEqual(by["Pt01"]["msi_status_wgs"], "MSI-H")
+            self.assertEqual(by["Pt01"]["neo_burden_strong_500nM"],
+                             "20")
+            self.assertEqual(by["Pt01"]["neo_frameshift_neoantigens"],
+                             "2")
 
 
 if __name__ == "__main__":

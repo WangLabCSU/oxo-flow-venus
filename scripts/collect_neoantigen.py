@@ -49,6 +49,18 @@ COLUMNS = [
     "flag_not_germline_count",
     "flag_agretopicity_count",
     "flag_immunogenic_count",
+    # P0-1 immunogenicity layer metrics (additive; empty when a predictor
+    # was not run for that sample, never silently dropped).
+    "immuno_predictor_count",
+    "prime_im_score_count",
+    "bigmhc_im_score_count",
+    "bigmhc_el_score_count",
+    "mixmhcpred_score_count",
+    # non-destructive parallel immunogenicity views (2026-12-03): the legacy
+    # flag_immunogenic_count above is the PRIME percentile view; these add the
+    # percentile-free BigMHC_IM view and the either-hit consensus.
+    "flag_immuno_bigmhc_count",
+    "flag_immuno_consensus_count",
     "class2_pass_all_count",
     "predictors",
     "predictors_note",

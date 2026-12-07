@@ -1,12 +1,16 @@
 [workspace]
 name = "pvac"
-description = "Neoantigen prediction for venus (pVACtools + MHCflurry, venus#31)"
+description = "Neoantigen prediction for venus (pVACtools + MHCflurry + PRIME + BigMHC + MixMHCpred, venus#31)"
 channels = ["conda-forge", "bioconda"]
 platforms = ["linux-64"]
 
 [dependencies]
 python = "3.11.*"
 pysam = ">=0.22"
+# MAFFT: required by MixMHCpred 3.0 (PRIME's HLA-I presentation engine) for
+# novel MHC allele sequence alignment. bioconda build -> lands in this env's
+# bin, which the neoantigen rules prepend to PATH (pvac_env_bin).
+mafft = ">=7.5"
 
 [pypi-dependencies]
 # pVACtools pins mhcflurry==2.0.6 for this line; pip resolves it directly.
@@ -19,3 +23,18 @@ mhcflurry = "==2.0.6"
 tensorflow = "==2.15.1"
 setuptools = "==75.6.0"
 pyarrow = "==14.0.2"
+# --- immunogenicity / presentation layer (venus#31 P0-1) ---
+# BigMHC_IM (immunogenicity) + BigMHC_EL (presentation), JHU academic license.
+# griffithlab fork ships bigmhc_predict console script + model weights.
+# Installed editable from a server-local checkout (see bigmhc_src) instead of
+# a git pin: the global git insteadOf rewrite (github HTTPS -> SSH) makes any
+# pixi git fetch hang, and the repo is ~2.5 GB of model weights better fetched
+# from a read-only reference tree than re-cloned per env resolve.
+bigmhc = { path = "/home/data/reference/bigmhc_src", editable = true }
+# torch CPU is resolved by the solver; bigmhc needs it at import time.
+torch = "*"
+psutil = "*"
+# MixMHCpred 3.0 python deps (code/setup_pythonLibrary.txt); the MixMHCpred
+# launcher calls this env's python3.
+logomaker = "*"
+matplotlib = "*"
