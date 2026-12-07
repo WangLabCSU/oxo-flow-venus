@@ -228,6 +228,7 @@ input = [
     "report/signatures/{pair_id}.exposures.tsv",
     "deliver/{pair_id}.msi.tsv",
     "resources/clinical/nmpa_oncology_approvals.tsv",
+    "report/msi_cohort.tsv",
 ]
 output = [
     "report/clinical/{pair_id}.biomarkers.tsv",
@@ -252,6 +253,7 @@ python {config.venus_tools}/clinical_interpret.py \
     --signatures {input[5]} \
     --msi {input[6]} \
     --nmpa {input[7]} \
+    --msi-cohort {input[8]} \
     --cohort-mode paired \
     --kb-tag '{config.clinical_kb_tag}' \
     --out-biomarkers {output[0]} \

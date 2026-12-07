@@ -42,6 +42,18 @@ ALLELE_NMPA_KEYS = {
 }
 
 
+def msi_status_from_cohort(path, patient):
+    t = read_tsv(path)
+    if t.empty or "sample" not in t.columns:
+        return "", ""
+    row = t[t["sample"].astype(str) == str(patient)]
+    if row.empty:
+        return "", ""
+    r = row.iloc[0]
+    return (str(r.get("msi_status_wgs", "") or ""),
+            str(r.get("msi_status_wes", "") or ""))
+
+
 def read_tsv(path):
     if path and os.path.exists(path):
         try:
@@ -104,6 +116,9 @@ def main():
     ap.add_argument("--sv-evidence", required=True)
     ap.add_argument("--tmb", default="")
     ap.add_argument("--msi", default="")
+    ap.add_argument("--msi-cohort", default="",
+                    help="report/msi_cohort.tsv (BH-corrected MSI statuses); "
+                         "authoritative over the raw --msi summary")
     ap.add_argument("--signatures", default="")
     ap.add_argument("--nmpa", required=True)
     ap.add_argument("--cohort-mode", default="tumor_only", choices=["tumor_only", "paired"],
@@ -318,21 +333,40 @@ def main():
                            nmpa, nmpa_key, args.kb_tag, "TMB")
 
     # --- MSI ---
+    # Authoritative call: the BH-corrected report/msi_cohort.tsv (collect_msi.py)
+    # gives msi_status_wgs (3.5% Niu 2014) and msi_status_wes (15%). The raw
+    # deliver/<pair>.msi.tsv has only total/unstable/% and no status column, so
+    # a dictionary-string parse of it can never yield "MSI-H" -- that was the
+    # gap that starved the MSI-H NMPA row. Prefer the cohort table; fall back to
+    # the raw summary only when the cohort table is unavailable.
     msi = read_tsv(args.msi)
-    if msi.empty:
+    st_wgs, st_wes = msi_status_from_cohort(args.msi_cohort, args.patient)
+    if msi.empty and not st_wgs:
         biomarkers.append({"class": "MSI", "biomarker": "not_run", "amp_tier": "",
                            "detail": "MSI requires paired normal (tumor-only cohort)",
                            "evidence": "", "therapies_civic": "", "clinvar_sig": "",
                            "caveat": "", "civic_diseases": "", "evidence_types": ""})
     else:
-        cols = {c.lower(): c for c in msi.columns}
-        status = (msi.iloc[0].get(cols.get("msi_status", ""), "")
-                  if "msi_status" in cols else str(msi.iloc[0].to_dict()))
-        is_msih = "msi-h" in str(status).lower()
+        if st_wgs or st_wes:
+            is_msih = ("msi-h" in st_wgs.lower()) or ("msi-h" in st_wes.lower())
+            status = f"{st_wgs or 'NA'} (WGS 3.5%) / {st_wes or 'NA'} (WES 15%)"
+            src = "report/msi_cohort.tsv (BH-corrected, Niu 2014 / WES)"
+            raw = (f"raw {msi.iloc[0].get('Number_of_Unstable_Sites', '?')}"
+                   f"/{msi.iloc[0].get('Total_Number_of_Sites', '?')} "
+                   f"sites={msi.iloc[0].get('%', '?')}%"
+                   if not msi.empty else "raw summary unavailable")
+        else:
+            # cohort table missing that sample: fall back to a raw pct parse
+            pct = _num(msi.iloc[0].get("%", "")) if not msi.empty else float("nan")
+            is_msih = pct == pct and pct >= 3.5
+            status = f"{pct:.2f}% unstable (raw; cohort table row absent)"
+            src = "deliver/<pair>.msi.tsv (raw MSIsensor-pro)"
+            raw = ""
         biomarkers.append({
             "class": "MSI", "biomarker": f"MSI status: {status}",
             "amp_tier": "I" if is_msih else "",
-            "detail": "MSIsensor-pro", "evidence": "",
+            "detail": f"MSIsensor-pro; {src}" + (f"; {raw}" if raw else ""),
+            "evidence": "",
             "therapies_civic": "ICI (pembro/nivo±ipi/envafolimab)" if is_msih else "",
             "clinvar_sig": "", "caveat": "",
             "civic_diseases": "", "evidence_types": "",
