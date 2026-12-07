@@ -52,8 +52,11 @@ fi
 if [ ! -d "${DAT_DIR}/IMGTHLA" ]; then
   echo "[prepare_arcas_ref] cloning ANHIG/IMGTHLA (git-lfs enabled)"
   mkdir -p "${DAT_DIR}"
-  git lfs install --local >/dev/null 2>&1 || true
   git clone https://github.com/ANHIG/IMGTHLA.git "${DAT_DIR}/IMGTHLA"
+  # Install the LFS hooks INSIDE the fresh clone. Running `git lfs install
+  # --local` from the script's own cwd (inside the venus repo) would instead
+  # pollute the venus .git/hooks and break its pushes — do it with -C.
+  git -C "${DAT_DIR}/IMGTHLA" lfs install --local >/dev/null 2>&1 || true
 fi
 
 echo "[prepare_arcas_ref] building dat/ref via arcasHLA reference --version ${VERSION}"
