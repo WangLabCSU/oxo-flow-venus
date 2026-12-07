@@ -180,7 +180,13 @@ oncokb_token_file = ""
 # neo_predictors_seq is what pvacseq consumes (class-II-inclusive).
 neo_predictors = "MHCflurry MixMHCpred PRIME BigMHC_EL BigMHC_IM"
 neo_predictors_seq = "MHCflurry MixMHCpred PRIME BigMHC_EL BigMHC_IM MHCnuggetsII MixMHC2pred"
-neo_class_ii_epitope_len = 15
+# MHC-II epitope window (decision 2026-12-08): --class-ii-epitope-length
+# (-e2) takes a comma list. A single 15 collapsed class-II prediction to
+# 15-mers only; restore the full pVACtools-author default [12..18]. The
+# window is a subset of both class-II predictors' valid lengths
+# (MHCnuggetsII 11-30, MixMHC2pred 12-21), so every length is predictable
+# and the union still covers the canonical 9-mer-core register.
+neo_class_ii_epitope_len = "12,13,14,15,16,17,18"
 neo_binding_nm = 500
 neo_min_alleles = 2
 neo_tumor_purity = ""
