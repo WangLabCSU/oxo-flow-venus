@@ -255,6 +255,56 @@ python {config.venus_tools}/collect_neoantigen.py \
     2> logs/neoantigen_cohort.log
 """
 
+# Cohort HLA-LOH table (venus#31 P1). Pivots the per-pair spechla-loh calls
+# (hla_loh/{pair_id}.loh.tsv) to one row per patient, keeping class-I
+# (HLA-A/-B/-C) and class-II loss separate. The hla_loh rule is itself gated
+# on a matched normal (wildcard.control != '') AND run_hla_loh, so a
+# tumor-only or LOH-off cohort has no per-pair tables to collect; the
+# companion rule hla_loh_cohort_none writes the header-only table (twin of
+# msi_cohort_tumoronly) so icb_linkage always sees report/hla_loh_cohort.tsv.
+[[rules]]
+name = "hla_loh_cohort"
+description = "Collect per-pair HLA-LOH calls into a patient-level cohort table"
+expand_inputs = [
+    { pattern = "hla_loh/{pair_id}.loh.tsv", variables = { pair_id = "config.pairs_list" } },
+]
+output = ["report/hla_loh_cohort.tsv"]
+# Keep: report module outputs are the clinical deliverables.
+protected_output = ["report/hla_loh_cohort.tsv"]
+threads = 2
+memory = "4G"
+environment = { pixi = "envs/report/pixi.toml" }
+when = "config.run_hla_loh == 'true' && config.tumor_only != 'true'"
+shell = """
+mkdir -p report logs && \
+python {config.venus_tools}/collect_hla_loh.py \
+    --inputs {input} \
+    --output {output[0]} \
+    2> logs/hla_loh_cohort.log
+"""
+
+# Complement of hla_loh_cohort: no per-pair LOH tables exist (tumor-only
+# cohort, or HLA-LOH not enabled), so write the header-only table that keeps
+# icb_linkage alive. Reuses the SAME collector with no --inputs so the header
+# can never drift from the producing rule.
+[[rules]]
+name = "hla_loh_cohort_none"
+description = "Write header-only HLA-LOH cohort table (no per-pair LOH calls)"
+input = ["{config.venus_tools}/collect_hla_loh.py"]
+output = ["report/hla_loh_cohort.tsv"]
+# Keep: same shared output path as hla_loh_cohort — report-facing.
+protected_output = ["report/hla_loh_cohort.tsv"]
+threads = 2
+memory = "4G"
+environment = { pixi = "envs/report/pixi.toml" }
+when = "config.run_hla_loh != 'true' || config.tumor_only == 'true'"
+shell = """
+mkdir -p report logs && \
+python {config.venus_tools}/collect_hla_loh.py \
+    --output {output[0]} \
+    2> logs/hla_loh_cohort.log
+"""
+
 [[rules]]
 name = "icb_linkage_page"
 description = "Patient-level ICB cross-evidence page: TMB x MSI x neoantigen burden x clinical ICB"
@@ -263,6 +313,7 @@ input = [
     "report/msi_cohort.tsv",
     "report/neoantigen_cohort.tsv",
     "report/clinical_therapies_cohort.tsv",
+    "report/hla_loh_cohort.tsv",
     "{config.venus_tools}/icb_linkage.py",
 ]
 output = [
@@ -285,6 +336,7 @@ python {config.venus_tools}/icb_linkage.py \
     --msi-cohort {input[1]} \
     --neoantigen-cohort {input[2]} \
     --therapies-cohort {input[3]} \
+    --hla-loh-cohort {input[4]} \
     --out-tsv {output[0]} \
     --out-md {output[1]} \
     2> {log}
