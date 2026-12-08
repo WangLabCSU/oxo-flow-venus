@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- Content-addressed provenance: the sanctioned run invocation now passes
+  `--provenance` (`README.md` quick start), recording a sha256 digest of
+  every rule output into `.oxo-flow/checkpoint.json` (`checksums`).
+  `oxo-flow provenance verify .oxo-flow/checkpoint.json` re-checks them
+  against the files on disk without re-running anything — a moved/renamed
+  path or truncated file is caught on verify. README documents the
+  skip-path backfill recipe (write up-to-date outputs' digests into
+  `checksums` in place; no re-execution) for workdirs first run without
+  `--provenance`.
 - neoantigen module P1 (venus#31): pVACfuse fusion-neoantigen prediction
   (paired Manta PASS + tumor-only candidateSV complementary twins,
   `scripts/manta_to_arriba.py`); TRUST4 TCRβ clonotypes from bulk RNA
