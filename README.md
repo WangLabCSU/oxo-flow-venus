@@ -335,10 +335,28 @@ cd oxo-flow-venus
 
 # Validate, then run
 oxo-flow validate
-oxo-flow run --background
+oxo-flow run --background --provenance
 
 # Reports land in report/ ; delivery files in deliver/
 ```
+
+`--provenance` records a sha256 digest of every rule output into
+`.oxo-flow/checkpoint.json` (`checksums`) as the rule executes. Verify any
+checkpoint later without re-running anything:
+
+```bash
+oxo-flow provenance verify .oxo-flow/checkpoint.json
+# Summary: <N> matched, 0 mismatched, 0 missing
+```
+
+Digests are content-addressed, so a moved/renamed path or a silently
+truncated file is caught on verify rather than discovered downstream — the
+reproducibility guarantee that makes a re-run avoidable when nothing changed.
+Note the skip path does not backfill: a workdir first run *without*
+`--provenance` has up-to-date outputs but no digests, and can be backfilled
+in place by writing each up-to-date output's sha256 into `checksums` (no
+`pvacseq`/aligner re-execution) — `provenance verify` then reads them
+unchanged.
 
 Every config key can be overridden per run without editing the file:
 
