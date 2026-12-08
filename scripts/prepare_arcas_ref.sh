@@ -4,12 +4,18 @@
 # WHY THIS EXISTS
 # arcasHLA 0.6.0 (bioconda hdfd78af_2, verified from the actual package) does
 # NOT ship its dat/ reference; `arcasHLA reference` populates
-#   <env-prefix>/dat/IMGTHLA  (git clone of https://github.com/ANHIG/IMGTHLA)
-#   <env-prefix>/dat/ref/{hla.p.json,hla.idx,hla.fa}
-# INSIDE the pixi environment prefix. That means the reference build mutates
-# the pixi env directory and must run ONCE per machine, after `pixi install`
-# of envs/arcas, BEFORE the hla_type_rna rule runs. It is an ops step, not a
-# rule step: a rule cannot depend on its own environment's state.
+#   <share>/dat/IMGTHLA          (git clone of https://github.com/ANHIG/IMGTHLA)
+#   <share>/dat/ref/hla.fasta    + hla.idx + hla.p.json + hla.convert.json
+#   <share>/dat/ref/hla_partial.{fasta,idx,p.json}
+# where <share> is the installed Python package dir, NOT the pixi prefix:
+#   <env-prefix>/share/arcas-hla-<version>/
+# reference.py derives rootDir from its own __file__ :
+#   rootDir = dirname(realpath(__file__)) + '/../'   ->  <share>/
+# and every dat path is prefixed with rootDir (verified in the 0.6.0 package,
+# reference.py lines 57-71). So the reference build mutates the pixi env
+# directory and must run ONCE per machine, after `pixi install` of envs/arcas,
+# BEFORE the hla_type_rna rule runs. It is an ops step, not a rule step: a rule
+# cannot depend on its own environment's state.
 #
 # USAGE (on lab-wsx-in, inside a checked-out venus workdir)
 #   cd <workdir> && pixi run --environment arcas bash scripts/prepare_arcas_ref.sh [IMGT_VERSION]
@@ -17,15 +23,17 @@
 # ARGUMENT
 #   IMGT_VERSION  arcasHLA `reference --version` name, e.g. 3.46.0 (default).
 #                 Must be a name in arcasHLA's shipped parameters.json versions
-#                 map (3.3.0..3.46.0; verified map in the 0.6.0 package).
+#                 map (3.10.0..3.46.0; verified map in the 0.6.0 package).
 #                 Newer-than-map IMGT releases need `--commit <hash>` instead —
 #                 edit DEFAULT below only after checking the map.
 #
 # NOTES
 #   - IMGT hla.dat is stored with Git LFS for versions >= 3.35.0; the arcas
 #     env pulls in git + git-lfs for exactly this step (verified dep list).
-#   - Re-runnable: `arcasHLA reference` skips completed stages; pass --rebuild
-#     via env var REBUILD=1 to force a fresh build.
+#   - Idempotent: if dat/ref is already complete this script verifies and exits
+#     WITHOUT re-running `arcasHLA reference` (whose --version path does a
+#     `git -C IMGTHLA checkout -f <hash>` that fails on a .git-less checkout).
+#     Pass REBUILD=1 to force a full rebuild from a fresh clone.
 set -euo pipefail
 
 DEFAULT_VERSION="3.46.0"
@@ -36,11 +44,24 @@ command -v arcasHLA >/dev/null 2>&1 || {
   exit 1
 }
 
-ARCASHLA_ROOT="${ARCASHLA_ROOT_DIR:-$(realpath "$(dirname "$(command -v arcasHLA)")/..")}"
+# The dat/ lives under <env-prefix>/share/arcas-hla-<version>/, the dir the
+# installed Python package was written to — NOT <env-prefix>/dat. Resolve it by
+# globbing the share dir; ARCASHLA_ROOT_DIR overrides for exotic layouts.
+ARCASHLA_PREFIX="$(realpath "$(dirname "$(command -v arcasHLA)")/..")"
+if [ -n "${ARCASHLA_ROOT_DIR:-}" ]; then
+  ARCASHLA_ROOT="${ARCASHLA_ROOT_DIR}"
+else
+  ARCASHLA_ROOT="$(realpath "$ARCASHLA_PREFIX"/share/arcas-hla-*/ 2>/dev/null || true)"
+fi
+[ -n "$ARCASHLA_ROOT" ] && [ -d "$ARCASHLA_ROOT" ] || {
+  echo "[prepare_arcas_ref] could not resolve arcas-hla share dir under ${ARCASHLA_PREFIX}/share (set ARCASHLA_ROOT_DIR)" >&2
+  exit 1
+}
 DAT_DIR="${ARCASHLA_ROOT}/dat"
-echo "[prepare_arcas_ref] env root : ${ARCASHLA_ROOT}"
-echo "[prepare_arcas_ref] dat dir  : ${DAT_DIR}"
-echo "[prepare_arcas_ref] version  : ${VERSION}"
+echo "[prepare_arcas_ref] env prefix : ${ARCASHLA_PREFIX}"
+echo "[prepare_arcas_ref] share root : ${ARCASHLA_ROOT}"
+echo "[prepare_arcas_ref] dat dir    : ${DAT_DIR}"
+echo "[prepare_arcas_ref] version    : ${VERSION}"
 
 if [ "${REBUILD:-0}" = "1" ] && [ -d "${DAT_DIR}/IMGTHLA" ]; then
   echo "[prepare_arcas_ref] REBUILD=1 — removing existing IMGTHLA checkout"
@@ -59,15 +80,30 @@ if [ ! -d "${DAT_DIR}/IMGTHLA" ]; then
   git -C "${DAT_DIR}/IMGTHLA" lfs install --local >/dev/null 2>&1 || true
 fi
 
-echo "[prepare_arcas_ref] building dat/ref via arcasHLA reference --version ${VERSION}"
-if [ "${REBUILD:-0}" = "1" ]; then
-  arcasHLA reference --rebuild --version "${VERSION}"
+# Skip the (slow, and git-checkout-dependent) arcasHLA build when dat/ref is
+# already complete. REBUILD=1 forces the build path regardless.
+ref_complete() {
+  for f in "${DAT_DIR}/ref/hla.p.json" "${DAT_DIR}/ref/hla.idx" \
+           "${DAT_DIR}/ref/hla.fasta" "${DAT_DIR}/ref/hla_partial.idx"; do
+    [ -s "$f" ] || return 1
+  done
+}
+
+if [ "${REBUILD:-0}" != "1" ] && ref_complete; then
+  echo "[prepare_arcas_ref] dat/ref already complete — nothing to do"
 else
-  arcasHLA reference --version "${VERSION}"
+  echo "[prepare_arcas_ref] building dat/ref via arcasHLA reference --version ${VERSION}"
+  if [ "${REBUILD:-0}" = "1" ]; then
+    arcasHLA reference --rebuild --version "${VERSION}"
+  else
+    arcasHLA reference --version "${VERSION}"
+  fi
 fi
 
-# Post-condition checks: the files genotype.py actually reads.
-for f in "${DAT_DIR}/ref/hla.p.json" "${DAT_DIR}/ref/hla.idx" "${DAT_DIR}/ref/hla.fa"; do
+# Post-condition checks: the files genotype.py actually reads (hla.fasta, NOT
+# hla.fa — the 0.6.0 reference.py writes hla.fasta).
+for f in "${DAT_DIR}/ref/hla.p.json" "${DAT_DIR}/ref/hla.idx" \
+         "${DAT_DIR}/ref/hla.fasta" "${DAT_DIR}/ref/hla_partial.idx"; do
   [ -s "$f" ] || { echo "[prepare_arcas_ref] MISSING: $f" >&2; exit 1; }
 done
 
