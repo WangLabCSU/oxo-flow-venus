@@ -2,8 +2,11 @@
 
 Every file the venus pipeline produces in a run workdir, classified by how the
 cleanup tooling treats it. The inventory is generated from `rules/*.oxoflow`
-and verified against the live cohort workdir (`processed-wsx`, 10 CRC pairs,
-2026-10 ground truth). See [cleanup.md](cleanup.md) for the strategy rationale
+and verified against the reference cohort workdir (`processed-wsx`, 10
+colorectal (CRC) pairs, 2026-10 ground truth). The repo is cohort-neutral and
+serves more than one cohort (this CRC workdir; a separate gastric-organoid
+workdir); the census below is the CRC workdir's. See
+[cleanup.md](cleanup.md) for the strategy rationale
 and [../scripts/clean_intermediates.sh](../scripts/clean_intermediates.sh) for
 the operator wrapper.
 

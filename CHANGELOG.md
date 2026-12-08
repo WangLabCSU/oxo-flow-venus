@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+- Cohort-neutrality (audit N4): the repo is no longer tied to one tumor type.
+  `notes/interpretation.md` was a CRC-specific narrative ("10 CRC patients")
+  tracked in the repo **and** read as the `--notes` input of `clinical_report`
+  — so any non-CRC workdir's delivered report inherited CRC text. It is now a
+  neutral per-workdir placeholder that documents itself as a workdir input
+  (each cohort supplies its own narrative in the workdir). The CRC census in
+  `docs/artifacts.md` and the ASCAT sex-chromosome note in
+  `docs/method-rationale.md` are reworded to their cohort-neutral intent.
+
 ### Added
 - Content-addressed provenance: the sanctioned run invocation now passes
   `--provenance` (`README.md` quick start), recording a sha256 digest of

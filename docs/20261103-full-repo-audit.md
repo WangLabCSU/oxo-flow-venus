@@ -105,7 +105,14 @@ recommended follow-up (not fixed here, with the reason).
    **delivered** report inherits whatever the label should be. **Issue N4** —
    deliberately not auto-fixed: adjudicating the cohort's tumor type is an
    owner decision (both cancers can be MSI-H; the docs disagree, not the
-   data).
+   data). **[Resolved 2026-12-08]** The repo is cohort-neutral and serves more
+   than one cohort, so tying it to one tumor type was the bug. The CRC-specific
+   `notes/interpretation.md` narrative (which was also *stale* — a Pass-1 CRC
+   recomputation superseded by the workdir's Pass-2 copy) is replaced by a
+   neutral per-workdir placeholder that documents itself as a workdir input;
+   `docs/artifacts.md` and `docs/method-rationale.md` are reworded to their
+   cohort-neutral intent. Each cohort now supplies its own narrative in its
+   workdir (the CRC workdir its Pass-2 copy, the gastric workdir its own).
 
 ### Minor (fixed in this audit)
 
@@ -309,6 +316,8 @@ fingerprint convention.
 - **N4** (major, owner decision): adjudicate cohort tumor type (CRC vs
   gastric/GEJ) and align `notes/interpretation.md` / `docs/artifacts.md` /
   `docs/method-rationale.md` §13 — the delivered report inherits the notes.
+  **[Resolved 2026-12-08]** — repo made cohort-neutral (neutral placeholder
+  notes; CRC-specific narrative moved to the workdir that owns it).
 - **N5** (minor): reconcile the VEP version triplet (0.3.1 binary / v113
   cache / "115.2" banner) against the host banner; then fix whichever doc
   or VERIFIED_VERSIONS row is wrong.

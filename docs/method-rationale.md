@@ -272,7 +272,7 @@ per-pair output structure follow the `gcap::gcap.runASCAT` template
 gcap itself is not OSI-licensed and no trusted public workflow (nf-core et
 al.) ships ASCAT end-to-end. Autosomes 1:22 only: patient sex is unannotated
 for this cohort, so X/Y are excluded from the fit (gender fixed to `"XX"`);
-conclusions are unaffected for the arm-level CRC events reported.
+conclusions are unaffected for the arm-level copy-number events reported.
 
 **Evidence.** ASCAT 3.2.0 — Van Loo et al. 2010, *PNAS* 108:12313; NGS chain
 — Raine et al. 2023, *NAR Genom Bioinform* 5:lqad041; alleleCounter 4.3.0 —
