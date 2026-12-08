@@ -18,7 +18,7 @@ the operator wrapper.
 | Bulk RNA | 10 samples |
 | Single-cell RNA | 10 samples |
 | Chromosome scatter | 24 units per pair (Mutect2) |
-| Completed rule instances | 561 (`completed_rules` in `.oxo-flow/checkpoint.json`) |
+| Completed rule instances | 561 at genesis, 772 now (live checkpoint) |
 | Declared output files | 1,553 (sum of output patterns × instances) |
 | Paired vs tumor-only | all 10 pairs matched → every tumor-only rule = 0 instances |
 
@@ -286,11 +286,14 @@ convention the evidence/biomarker/therapy tables are declared
 ## Coverage statement
 
 The census tables above were generated when the repo had 13 rule files
-(40 rules); the manifest now holds **18 `rules/*.oxoflow` files (76 rules)**
+(40 rules); the manifest now holds **18 `rules/*.oxoflow` files (81 rules)**
 after the ecDNA/clinical/neoantigen/hla_qc/tcr additions — those module tables
 are included above, but the 561-instance / 1,553-file cohort census predates
 them and counts only the rules that existed in the reference `processed-wsx` run
-(`2026-10` ground truth). The per-instance counts for the newer modules depend
+(`2026-10` ground truth). The live CRC checkpoint (`.oxo-flow/checkpoint.json`)
+now reports **772 completed rule instances (DAG size 834)**, so treat the live
+checkpoint — not the table above — as authoritative for current counts. The
+per-instance counts for the newer modules depend
 on cohort mode (neoantigen rules instantiate only with `tumor_only=true`;
 tcr/hla_qc rules are opt-in via `run_tcr`/`run_hla_rna`/`run_hla_loh`).
 If a rule is added, regenerate the census with the snippet at the top
