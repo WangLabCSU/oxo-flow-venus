@@ -460,7 +460,7 @@ def main():
     # per-sample schema varies and the cohort roll-up silently drops the
     # column for a cohort whose samples happen to be all-sentinel — which is
     # exactly the gastric_gej cohort. Additive: absent column is added empty.
-    bm = bm.reindex(columns=BM_COLS).fillna("")
+    bm = bm.reindex(columns=BM_COLS).astype(object).fillna("")
     if not bm.empty:
         bm["_o"] = bm["amp_tier"].map(TIER_ORDER)
         bm = bm.sort_values(["_o", "class", "biomarker"]).drop(columns="_o")
