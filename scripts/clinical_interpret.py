@@ -34,6 +34,13 @@ import sys
 import pandas as pd
 
 TIER_ORDER = {"I": 0, "II": 1, "III": 2, "IV": 3, "": 4}
+# Canonical per-sample biomarker schema: every emitted row dict carries these
+# keys except the not_run/no-call sentinels, which omit nmpa_key. Reindexing to
+# this list guarantees the column is present (possibly all-empty) so the cohort
+# roll-up schema never varies between samples. Non-destructive (empty only).
+BM_COLS = ["class", "biomarker", "amp_tier", "detail", "evidence",
+           "therapies_civic", "clinvar_sig", "caveat", "civic_diseases",
+           "evidence_types", "nmpa_key"]
 TMB_HIGH_FDA = 13.0        # FDA label since 2026-10-16 traditional approval
 TMB_HIGH_LEGACY = 10.0     # historical AMP/ASCO/CAP context (no longer label)
 VAF_REPORT_FLOOR = 0.05
@@ -447,7 +454,13 @@ def main():
             "civic_diseases": "", "evidence_types": "",
         })
 
-    bm = pd.DataFrame(biomarkers).fillna("")
+    bm = pd.DataFrame(biomarkers)
+    # Guarantee the canonical column set even when a sample only produced
+    # sentinel rows (no SNV/CNV/SV calls carry nmpa_key). Without this the
+    # per-sample schema varies and the cohort roll-up silently drops the
+    # column for a cohort whose samples happen to be all-sentinel — which is
+    # exactly the gastric_gej cohort. Additive: absent column is added empty.
+    bm = bm.reindex(columns=BM_COLS).fillna("")
     if not bm.empty:
         bm["_o"] = bm["amp_tier"].map(TIER_ORDER)
         bm = bm.sort_values(["_o", "class", "biomarker"]).drop(columns="_o")

@@ -45,6 +45,10 @@ def main():
             "evidence", "therapies_civic", "clinvar_sig", "caveat",
             "civic_diseases", "evidence_types", "nmpa_key"]
     out = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=cols)
+    # Pin the schema: a cohort whose samples all lack nmpa_key (no allele/amp/
+    # fusion/TMB/MSI call) would otherwise roll up without the column. Empty
+    # fill only -- never renames or reorders existing data columns.
+    out = out.reindex(columns=cols)
     if not out.empty:
         out["_o"] = out["amp_tier"].map(TIER_ORDER)
         out = out.sort_values(["_o", "pair_id", "class"]).drop(columns="_o")
