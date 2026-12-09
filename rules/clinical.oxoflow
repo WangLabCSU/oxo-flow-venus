@@ -255,6 +255,7 @@ python {config.venus_tools}/clinical_interpret.py \
     --nmpa {input[7]} \
     --msi-cohort {input[8]} \
     --cohort-mode paired \
+    --tumor-type '{config.cohort_tumor_type}' \
     --kb-tag '{config.clinical_kb_tag}' \
     --out-biomarkers {output[0]} \
     --out-therapies {output[1]} \
@@ -296,6 +297,7 @@ python {config.venus_tools}/clinical_interpret.py \
     --signatures {input[5]} \
     --nmpa {input[6]} \
     --cohort-mode tumor_only \
+    --tumor-type '{config.cohort_tumor_type}' \
     --kb-tag '{config.clinical_kb_tag}' \
     --out-biomarkers {output[0]} \
     --out-therapies {output[1]} \

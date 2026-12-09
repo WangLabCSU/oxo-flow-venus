@@ -18,6 +18,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs/method-rationale.md` are reworded to their cohort-neutral intent.
 
 ### Added
+- Tumor-type gate for the curated NMPA/CSCO therapy table (P1). The table
+  now carries a `tumor_scope` column (`gastric_gej` / `colorectal` /
+  `pan_cancer` / ...), and `clinical_interpret.py` takes `--tumor-type`
+  (cohort key `cohort_tumor_type`, default empty). When a cohort declares
+  its type, rows matching a *different* solid-tumor indication are
+  suppressed from that cohort's therapy table (tissue-agnostic `pan_cancer`
+  rows — MSI-H, TMB-H, NTRK/RET/ROS1/ALK fusions — always survive). This
+  stops the gastric/GEJ-worded rows (e.g. the BRCA1/2-loss PARP context row)
+  from surfacing in the colorectal cohort. Empty `cohort_tumor_type`
+  reproduces the pre-gate behaviour (every row emitted), so opt-in is
+  per-workdir and non-breaking.
 - Content-addressed provenance: the sanctioned run invocation now passes
   `--provenance` (`README.md` quick start), recording a sha256 digest of
   every rule output into `.oxo-flow/checkpoint.json` (`checksums`).

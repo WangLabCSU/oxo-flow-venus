@@ -157,6 +157,14 @@ msi_targets_args = ""
 # the token out of engine command logs/checkpoints. Empty string disables the
 # OncoKB enrichment rule (CIViC remains the backbone).
 clinical_kb_tag = "CIViC_01-Oct-2026"
+# cohort_tumor_type gates the curated NMPA/CSCO therapy table by indication
+# (P1): the table's tumor_scope column tags every row (gastric_gej /
+# colorectal / pan_cancer / ...). A cohort declares its own type here and
+# clinical_interpret.py suppresses rows matching a DIFFERENT solid-tumor
+# indication (pan_cancer rows always survive). Empty string disables scoping
+# and reproduces the pre-scope behaviour (every row emitted). Comma-separate
+# to allow more than one type (OR-ed).
+cohort_tumor_type = ""
 civic_variant_tsv = "/home/data/reference/clinical_kb/01-Oct-2026-VariantSummaries.tsv"
 civic_evidence_tsv = "/home/data/reference/clinical_kb/01-Oct-2026-AcceptedClinicalEvidenceSummaries.tsv"
 civic_assertion_tsv = "/home/data/reference/clinical_kb/01-Oct-2026-AcceptedAssertionSummaries.tsv"

@@ -19,6 +19,10 @@ table (resources/clinical/nmpa_oncology_approvals.tsv) carries a
   - ERBB2 amplification carries an IHC/FISH-concordance requirement
   - context_only rows (trial-only / historical-threshold) are emitted with
     context_only=true and never as Tier I/II evidence
+  - tumor-type scoping: the table carries a tumor_scope column; a cohort
+    declaring --tumor-type suppresses rows whose indication is another
+    tumor type (pan_cancer rows always survive); empty --tumor-type disables
+    scoping and reproduces the pre-scope behaviour
 
 All tumor-only outputs carry the putative-somatic caveat. Missing inputs
 (e.g. MSI in tumor-only cohorts) degrade to honest not_run rows.
@@ -68,6 +72,37 @@ def _num(value):
         return float(value)
     except (TypeError, ValueError):
         return float("nan")
+
+
+# Tumor-type scoping (P1): the curated NMPA/CSCO table carries a tumor_scope
+# column (gastric_gej / colorectal / pan_cancer / ...). A cohort declares its
+# own type via --tumor-type; rows whose indication does not match the cohort
+# are eligible for suppression. "pan_cancer" rows (tissue-agnostic approvals:
+# MSI-H, TMB-H, NTRK, RET, ...) always survive every cohort. An EMPTY
+# --tumor-type (the default) disables scoping entirely and reproduces the
+# pre-scope behaviour (every row emitted) — so existing runs are unchanged
+# until a cohort opts in.
+PAN_CANCER_SCOPE = "pan_cancer"
+
+
+def filter_nmpa_scope(nmpa, tumor_type):
+    """Drop NMPA rows whose tumor_scope does not match the cohort.
+
+    A row survives when (a) no tumor-type was declared, (b) the table has no
+    tumor_scope column (older table), (c) the row is pan_cancer, or (d) the
+    row's scope is one of the cohort's declared types (comma-separated
+    --tumor-type values are OR-ed). Suppression is non-destructive at the
+    row level only: it never changes tiers, and a suppressed row simply never
+    reaches the therapy table (it was context-only where applicable).
+    """
+    if nmpa.empty or "tumor_scope" not in nmpa.columns or not tumor_type:
+        return nmpa
+    wanted = {t.strip().lower() for t in str(tumor_type).split(",") if t.strip()}
+    if not wanted:
+        return nmpa
+    scope = nmpa["tumor_scope"].astype(str).str.strip().str.lower()
+    keep = scope.isin(wanted) | (scope == PAN_CANCER_SCOPE)
+    return nmpa[keep]
 
 
 def nmpa_match(key, nmpa):
@@ -121,6 +156,11 @@ def main():
                          "authoritative over the raw --msi summary")
     ap.add_argument("--signatures", default="")
     ap.add_argument("--nmpa", required=True)
+    ap.add_argument("--tumor-type", default="",
+                    help="cohort tumor type(s), comma-separated (e.g. "
+                         "gastric_gej or colorectal); gates NMPA rows whose "
+                         "tumor_scope does not match. Empty (default) = no "
+                         "scoping, every row emitted (pre-scope behaviour).")
     ap.add_argument("--cohort-mode", default="tumor_only", choices=["tumor_only", "paired"],
                     help="affects somatic-quality caveats (audit m1)")
     ap.add_argument("--kb-tag", default="")
@@ -132,6 +172,7 @@ def main():
     cnv = read_tsv(args.cnv_evidence)
     sv = read_tsv(args.sv_evidence)
     nmpa = read_tsv(args.nmpa)
+    nmpa = filter_nmpa_scope(nmpa, args.tumor_type)
 
     biomarkers = []
     therapies = []

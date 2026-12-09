@@ -41,7 +41,7 @@ def write_tsv(path, cols, rows):
 
 
 def run_interpret(tmp, snv_rows, cnv_rows, sv_rows, tmb_rows=None,
-                  cohort_mode="tumor_only"):
+                  cohort_mode="tumor_only", tumor_type=""):
     d = tmp
     write_tsv(os.path.join(d, "snv.tsv"), SNV_COLS, snv_rows)
     write_tsv(os.path.join(d, "cnv.tsv"),
@@ -58,16 +58,17 @@ def run_interpret(tmp, snv_rows, cnv_rows, sv_rows, tmb_rows=None,
                   ["pair_id", "coding_mb", "tmb_mut_per_mb",
                    "all_somatic_mut_per_mb"], tmb_rows)
         tmb_path = os.path.join(d, "tmb.tsv")
-    proc = subprocess.run(
-        [sys.executable, os.path.join(REPO, "scripts", "clinical_interpret.py"),
-         "--patient", "T1", "--snv-evidence", os.path.join(d, "snv.tsv"),
-         "--cnv-evidence", os.path.join(d, "cnv.tsv"),
-         "--sv-evidence", os.path.join(d, "sv.tsv"),
-         "--tmb", tmb_path, "--nmpa", NMPA,
-         "--cohort-mode", cohort_mode,
-         "--out-biomarkers", os.path.join(d, "bm.tsv"),
-         "--out-therapies", os.path.join(d, "th.tsv")],
-        capture_output=True, text=True)
+    cmd = [sys.executable, os.path.join(REPO, "scripts", "clinical_interpret.py"),
+           "--patient", "T1", "--snv-evidence", os.path.join(d, "snv.tsv"),
+           "--cnv-evidence", os.path.join(d, "cnv.tsv"),
+           "--sv-evidence", os.path.join(d, "sv.tsv"),
+           "--tmb", tmb_path, "--nmpa", NMPA,
+           "--cohort-mode", cohort_mode,
+           "--out-biomarkers", os.path.join(d, "bm.tsv"),
+           "--out-therapies", os.path.join(d, "th.tsv")]
+    if tumor_type:
+        cmd += ["--tumor-type", tumor_type]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
     with open(os.path.join(d, "bm.tsv")) as fh:
         bm = list(csv.DictReader(fh, delimiter="\t"))
@@ -113,6 +114,77 @@ class Reachability(unittest.TestCase):
         self.assertEqual(ci.fusion_nmpa_key("NTRK1"), "NTRK fusion resolved")
         self.assertEqual(ci.fusion_nmpa_key("NTRK3"), "NTRK fusion resolved")
         self.assertEqual(ci.fusion_nmpa_key("ALK"), "ALK fusion resolved")
+
+    def test_every_row_has_tumor_scope(self):
+        """P1: the tumor-type gate depends on every curated row declaring a
+        tumor_scope so scoping is total (no silently-ungated row)."""
+        table = list(csv.DictReader(open(NMPA), delimiter="\t"))
+        self.assertIn("tumor_scope", table[0],
+                      "NMPA table must carry a tumor_scope column")
+        for r in table:
+            self.assertTrue(r["tumor_scope"].strip(),
+                            f"row '{r['biomarker_key']}' missing tumor_scope")
+
+
+class TumorScopeGate(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_empty_tumor_type_is_pre_scope_behaviour(self):
+        """No --tumor-type => every row emitted (gastric rows visible in what
+        would otherwise be a colorectal cohort)."""
+        _, th = run_interpret(self.tmp.name, [empty_snv()], [
+            ["BRCA1", "deletion", "-1.5", "0", "17:1-2(1.0Mb)",
+             "", "gastric", "PARP context", "", "III"]], [])
+        self.assertTrue([t for t in th if "olaparib" in t["therapy"]],
+                        "pre-scope behaviour must keep the context row")
+
+    def test_gastric_row_suppressed_in_colorectal_cohort(self):
+        """P1: a BRCA1-loss PARP row is gastric/GEJ-scoped and must be
+        suppressed when the cohort declares colorectal."""
+        bm, th = run_interpret(self.tmp.name, [empty_snv()], [
+            ["BRCA1", "deletion", "-1.5", "0", "17:1-2(1.0Mb)",
+             "", "gastric", "PARP context", "", "III"]], [],
+            tumor_type="colorectal")
+        bio = [b for b in bm if b["biomarker"].startswith("BRCA1")][0]
+        self.assertEqual(bio["nmpa_key"], "BRCA1/2 loss (somatic, context)")
+        self.assertFalse([t for t in th if "olaparib" in t["therapy"]],
+                         "gastric-scoped PARP row leaked into a CRC cohort")
+
+    def test_gastric_row_kept_in_gastric_cohort(self):
+        _, th = run_interpret(self.tmp.name, [empty_snv()], [
+            ["BRCA1", "deletion", "-1.5", "0", "17:1-2(1.0Mb)",
+             "", "gastric", "PARP context", "", "III"]], [],
+            tumor_type="gastric_gej")
+        row = [t for t in th if "olaparib" in t["therapy"]]
+        self.assertTrue(row and "context only" in row[0]["region_or_approval"])
+
+    def test_pan_cancer_row_survives_any_cohort(self):
+        """NTRK is tissue-agnostic (pan_cancer scope): 1L therapy mapping
+        must survive a colorectal cohort."""
+        bm, th = run_interpret(self.tmp.name, [empty_snv()], [], [
+            ["TPM3--NTRK1", "TPM3", "NTRK1", "chr1:1", "chr1:2", "paired-both"]],
+            tumor_type="colorectal")
+        bio = [b for b in bm if "fusion" in b["biomarker"]
+               and "screening" not in b["class"]]
+        self.assertTrue(bio and bio[0]["amp_tier"] == "II")
+        self.assertTrue(any("larotrectinib" in t["therapy"] for t in th))
+
+    def test_erbb2_amp_gastric_row_suppressed_in_crc(self):
+        """ERBB2 amp maps to gastric/GEJ trastuzumab rows; a colorectal
+        cohort must not surface them."""
+        _, th = run_interpret(self.tmp.name, [empty_snv()], [
+            ["ERBB2", "focal_amplification", "3.1", "12", "17:35-38(0.5Mb)",
+             "yes", "gastric/GEJ", "anti-HER2", "", "II"]], [],
+            tumor_type="colorectal")
+        ths = {t["therapy"] for t in th if t["biomarker"].startswith("ERBB2")}
+        self.assertNotIn("trastuzumab + chemo (FL/XELOX)", ths)
+        self.assertNotIn("trastuzumab deruxtecan (T-DXd)", ths)
 
 
 class Behaviors(unittest.TestCase):
