@@ -43,7 +43,7 @@ def main():
         sys.stderr.write(f"[clinical_cohort] no biomarkers for: {', '.join(skipped)}\n")
     cols = ["pair_id", "class", "biomarker", "amp_tier", "detail",
             "evidence", "therapies_civic", "clinvar_sig", "caveat",
-            "civic_diseases", "evidence_types"]
+            "civic_diseases", "evidence_types", "nmpa_key"]
     out = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=cols)
     if not out.empty:
         out["_o"] = out["amp_tier"].map(TIER_ORDER)

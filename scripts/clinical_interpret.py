@@ -190,7 +190,17 @@ def main():
             n_snv += 1
             if r.get("civic_variant_id"):
                 n_matched += 1
-        keep = snv[snv["amp_tier"].isin(["I", "II", "IV"]) | snv["civic_variant_id"].astype(bool)]
+        # Retain a Tier III row too when it carries an allele-specific NMPA key
+        # (KRAS G12C / BRAF V600E / PIK3CA E545K,H1047R): the NMPA/CSCO source
+        # is independent of CIViC, so an actionable allele that the CIViC dump
+        # happens not to cover must still reach emit_therapies. Non-destructive:
+        # only widens the keep set, never removes a previously kept row. (audit:
+        # latent gap — Tier III `no_kb_match` allele-keyed variants were dropped
+        # before the L206 allele-key lookup could attach the NMPA row.)
+        allele_mask = pd.Series(
+            list(zip(snv["gene"], snv["hgvsp"])), index=snv.index).isin(ALLELE_NMPA_KEYS)
+        keep = snv[snv["amp_tier"].isin(["I", "II", "IV"])
+                   | snv["civic_variant_id"].astype(bool) | allele_mask]
         for _, r in keep.iterrows():
             detail = (f"VAF={r['tumor_vaf']} DP={r['tumor_dp']} "
                       f"gnomAD_AF={r['gnomad_af']} cons={r['consequence']}")
