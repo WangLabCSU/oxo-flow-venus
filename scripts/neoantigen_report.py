@@ -125,7 +125,8 @@ ALIASES = {
                          "Median MT Presentation Percentile"],
     # Raw per-method scores (P0-1 immunogenicity layer). Additive; NA-safe
     # when a method was not run or pVACtools emitted NA for this row.
-    "immuno_method": ["Best MT Immunogenicity Percentile Method"],
+    "immuno_method": ["Best MT Immunogenicity Percentile Method",
+                      "Median MT Immunogenicity Percentile Method"],
     "prime_im_score": ["PRIME MT Immunogenicity Score"],
     "bigmhc_im_score": ["BigMHC_IM MT Immunogenicity Score"],
     "bigmhc_el_score": ["BigMHC_EL MT Presentation Score"],

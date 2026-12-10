@@ -16,12 +16,14 @@ Builds the MSI-H x frameshift cohort page from two report-module tables:
                                  WES/panel convention)
 
 Every joined cell is either a real value or the explicit sentinel
-"not_available" -- never a silent blank. The two sides rarely co-occur
-today: MSIsensor-pro needs a matched normal (paired cohorts only) while
-the per-pair neoantigen report is gated to tumor-only cohorts
-(rules/neoantigen.oxoflow), so the page states which side carries data
-instead of implying a join that never happened. A cohort that ran the
-neoantigen module AND has matched normals populates both sides.
+"not_available" -- never a silent blank. Both the paired and tumor-only
+neoantigen report rules write report/neoantigen_cohort.tsv, but the two
+sides still rarely co-occur in practice: MSIsensor-pro needs a matched
+normal (paired cohorts only), while a cohort that ran the neoantigen
+module without class-I frameshift calls carries a header-only companion.
+The page therefore states which side actually carries data instead of
+implying a join that never happened. A cohort that ran the neoantigen
+module AND produced frameshift calls populates both sides.
 
 Usage:
   msi_frameshift_join.py \
@@ -178,10 +180,9 @@ def write_md(path: str, rows: list[dict], strong_nm: str,
         ]
     if neo_header_only:
         lines += [
-            "- Frameshift neoantigens: the per-pair neoantigen report is"
-            " gated to tumor-only cohorts (rules/neoantigen.oxoflow), so a"
-            " paired cohort carries the header-only"
-            " `report/neoantigen_cohort.tsv` companion and every"
+            "- Frameshift neoantigens: this cohort's"
+            " `report/neoantigen_cohort.tsv` is header-only (the neoantigen"
+            " report ran but emitted no class-I frameshift calls), so every"
             " frameshift cell below is honestly"
             f" `{NOT_AVAILABLE}`.",
         ]
