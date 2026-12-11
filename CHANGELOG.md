@@ -17,6 +17,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs/artifacts.md` and the ASCAT sex-chromosome note in
   `docs/method-rationale.md` are reworded to their cohort-neutral intent.
 
+### Fixed
+- Independent full-repo audit (accuracy/doc-drift pass):
+  - `README.md` license line said "MIT" while the `LICENSE` file, the README
+    badge, and `metadata.json` are all Apache-2.0 — corrected to Apache-2.0.
+  - `scripts/clinical_cnv.py` emitted an always-empty `notes` column (the
+    curated `resources/clinical/actionable_cnv_genes.tsv` has no `notes`
+    field, so `p.get("notes","")` silently blanked every row); the column is
+    dropped from the emitted `cnv_evidence.tsv` schema.
+  - `scripts/sbs96_fit.py` aborted (`sys.exit`) on a zero-countable-SNP
+    sample although the `sbs96_fit` rule has no `when` gate; it now writes the
+    header-only `exposures.tsv` (compute-all / annotate-only) instead of
+    failing the rule.
+  - `rules/report.oxoflow` `neoantigen_cohort` comment cited a non-existent
+    twin `neoantigen_report_scrna_paired`; corrected to the real rule set
+    (`neoantigen_report` / `neoantigen_report_paired` / `_scrna`).
+  - Doc counts reconciled: `docs/artifacts.md` coverage statement 81 → **82**
+    rules (matches `metadata.json`); CHANGELOG census protected 593 → **693**
+    (the two 1,553-file census docs now agree).
+
 ### Added
 - Tumor-type gate for the curated NMPA/CSCO therapy table (P1). The table
   now carries a `tumor_scope` column (`gastric_gej` / `colorectal` /
@@ -342,7 +361,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   planned re-run window
   ([#2](https://github.com/WangLabCSU/oxo-flow-venus/issues/2)).
 - Output census arithmetic: the declared-output total is **1,553** (protected
-  **593**), matching the per-module tables; the headline previously
+  **693**), matching the per-module tables; the headline previously
   undercounted by 10.
 - S4 backup tarball now captures STAR junctions: the glob matched the wrong
   path (`*_STAR/SJ.out.tab`); STAR writes

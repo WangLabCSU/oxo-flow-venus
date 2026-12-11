@@ -46,7 +46,7 @@ def run_interpret(tmp, snv_rows, cnv_rows, sv_rows, tmb_rows=None,
     write_tsv(os.path.join(d, "snv.tsv"), SNV_COLS, snv_rows)
     write_tsv(os.path.join(d, "cnv.tsv"),
               ["gene", "call", "segment_log2", "segment_cn", "segment",
-               "ecDNA_evidence", "disease_context", "therapy_context", "notes",
+               "ecDNA_evidence", "disease_context", "therapy_context",
                "amp_tier"], cnv_rows)
     write_tsv(os.path.join(d, "sv.tsv"),
               ["fusion_candidate", "gene_5_call", "gene_3_call", "breakpoint1",
@@ -140,7 +140,7 @@ class TumorScopeGate(unittest.TestCase):
         would otherwise be a colorectal cohort)."""
         _, th = run_interpret(self.tmp.name, [empty_snv()], [
             ["BRCA1", "deletion", "-1.5", "0", "17:1-2(1.0Mb)",
-             "", "gastric", "PARP context", "", "III"]], [])
+             "", "gastric", "PARP context", "III"]], [])
         self.assertTrue([t for t in th if "olaparib" in t["therapy"]],
                         "pre-scope behaviour must keep the context row")
 
@@ -180,7 +180,7 @@ class TumorScopeGate(unittest.TestCase):
         cohort must not surface them."""
         _, th = run_interpret(self.tmp.name, [empty_snv()], [
             ["ERBB2", "focal_amplification", "3.1", "12", "17:35-38(0.5Mb)",
-             "yes", "gastric/GEJ", "anti-HER2", "", "II"]], [],
+             "yes", "gastric/GEJ", "anti-HER2", "II"]], [],
             tumor_type="colorectal")
         ths = {t["therapy"] for t in th if t["biomarker"].startswith("ERBB2")}
         self.assertNotIn("trastuzumab + chemo (FL/XELOX)", ths)
@@ -220,7 +220,7 @@ class Behaviors(unittest.TestCase):
     def test_brca1_del_is_context_only(self):
         bm, th = run_interpret(self.tmp.name, [empty_snv()], [
             ["BRCA1", "deletion", "-1.5", "0", "17:1-2(1.0Mb)",
-             "", "gastric", "PARP context", "", "III"]], [])
+             "", "gastric", "PARP context", "III"]], [])
         bio = [b for b in bm if b["biomarker"].startswith("BRCA1")][0]
         self.assertEqual(bio["nmpa_key"], "BRCA1/2 loss (somatic, context)")
         row = [t for t in th if "olaparib" in t["therapy"]]
@@ -229,7 +229,7 @@ class Behaviors(unittest.TestCase):
     def test_cnv_tier_from_table_not_blanket_ii(self):
         bm, th = run_interpret(self.tmp.name, [empty_snv()], [
             ["CCNE1", "focal_amplification", "2.0", "8", "19:1-2(0.3Mb)",
-             "yes", "gastric/ovarian", "trial", "", "III"]], [])
+             "yes", "gastric/ovarian", "trial", "III"]], [])
         bio = [b for b in bm if b["biomarker"].startswith("CCNE1")][0]
         self.assertEqual(bio["amp_tier"], "III")
 

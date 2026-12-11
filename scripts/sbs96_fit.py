@@ -156,7 +156,14 @@ def main():
 
     mat, names = load_signatures(args.signatures)
     if total == 0:
-        sys.exit(f"[{args.sample}] no countable SNPs — exposures not fitted")
+        # compute-all / annotate-only: a sample with no countable SNPs still
+        # writes a valid (header-only) exposures table rather than aborting —
+        # both declared outputs must exist so the rule does not fail.
+        with open(args.exposures_out, "w", newline="") as fh:
+            csv.writer(fh, delimiter="\t").writerow(
+                ["Signature", "Attributed_Mutations", "Exposure_Fraction"])
+        print(f"[{args.sample}] no countable SNPs — header-only exposures written")
+        return
     x, _ = nnls(mat, b)
     recon = mat @ x
     cos = float(np.dot(b, recon) / (np.linalg.norm(b) * np.linalg.norm(recon)))

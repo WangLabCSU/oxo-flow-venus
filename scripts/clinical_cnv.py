@@ -105,13 +105,12 @@ def main():
             "gene": gene, "call": call, "segment_log2": log2, "segment_cn": cn,
             "segment": segdesc, "ecDNA_evidence": "yes" if gene.upper() in ecgenes else "",
             "disease_context": p["disease_context"], "therapy_context": p["therapy_context"],
-            "notes": p.get("notes", ""),
             "amp_tier": p.get("amp_tier", ""),  # audit M5: per-gene evidence tier
         })
 
     out = pd.DataFrame(rows, columns=[
         "gene", "call", "segment_log2", "segment_cn", "segment",
-        "ecDNA_evidence", "disease_context", "therapy_context", "notes",
+        "ecDNA_evidence", "disease_context", "therapy_context",
         "amp_tier"])
     out.to_csv(args.out, sep="\t", index=False)
     sys.stderr.write(f"[clinical_cnv] wrote {len(out)} calls -> {args.out}\n")

@@ -231,10 +231,10 @@ python {config.venus_tools}/cohort_tables.py \
 """
 
 # Cohort neoantigen burden table (venus#31). Works in BOTH cohort modes
-# (paired completion): the per-pair neoantigen summaries are now produced in
-# tumor-only (neoantigen_report / neoantigen_report_scrna) AND paired
-# (neoantigen_report_paired / neoantigen_report_scrna_paired) cohorts, so one
-# collector serves both. An empty expansion simply leaves a header-only table.
+# (paired completion): the per-pair neoantigen summaries are produced in
+# tumor-only (neoantigen_report) and paired (neoantigen_report_paired) cohorts,
+# plus a scRNA-corroborated per-pair variant (neoantigen_report_scrna), so one
+# collector serves all. An empty expansion simply leaves a header-only table.
 [[rules]]
 name = "neoantigen_cohort"
 description = "Collect per-sample neoantigen burden metrics into a cohort table"

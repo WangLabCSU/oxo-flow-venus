@@ -286,7 +286,7 @@ convention the evidence/biomarker/therapy tables are declared
 ## Coverage statement
 
 The census tables above were generated when the repo had 13 rule files
-(40 rules); the manifest now holds **18 `rules/*.oxoflow` files (81 rules)**
+(40 rules); the manifest now holds **18 `rules/*.oxoflow` files (82 rules)**
 after the ecDNA/clinical/neoantigen/hla_qc/tcr additions — those module tables
 are included above, but the 561-instance / 1,553-file cohort census predates
 them and counts only the rules that existed in the reference `processed-wsx` run

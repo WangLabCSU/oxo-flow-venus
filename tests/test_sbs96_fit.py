@@ -203,21 +203,35 @@ class Cli(unittest.TestCase):
             self.assertEqual(erows[1]["Attributed_Mutations"], "3.0")
             self.assertEqual(erows[1]["Exposure_Fraction"], "0.3750")
 
-    def test_zero_snp_maf_fails_loud(self):
+    def test_zero_snp_maf_writes_header_only(self):
+        """compute-all / annotate-only: a zero-countable-SNP sample still
+        produces both declared outputs (counts keep their 96 zero channels;
+        exposures is header-only) so the un-gated `sbs96_fit` rule does not
+        fail the downstream report chain."""
         with tempfile.TemporaryDirectory() as td:
             fa = write_fa(td, {"chr1": SEQ})
             maf = os.path.join(td, "x.maf")
             write_maf(maf, [])  # header only
             sig = os.path.join(td, "sig.tsv")
             write_synth_matrix(sig)
+            cpath = os.path.join(td, "c.tsv")
+            epath = os.path.join(td, "e.tsv")
             proc = subprocess.run(
                 [sys.executable, os.path.join(REPO, "scripts", "sbs96_fit.py"),
                  "--maf", maf, "--genome-fa", fa, "--signatures", sig,
-                 "--sample", "S1", "--counts-out", os.path.join(td, "c.tsv"),
-                 "--exposures-out", os.path.join(td, "e.tsv")],
+                 "--sample", "S1", "--counts-out", cpath,
+                 "--exposures-out", epath],
                 capture_output=True, text=True)
-            self.assertNotEqual(proc.returncode, 0)
-            self.assertIn("no countable SNPs", proc.stderr)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            with open(cpath) as fh:
+                crows = list(csv.reader(fh, delimiter="\t"))
+            self.assertEqual(len(crows), 97)  # header + 96 channels
+            self.assertTrue(all(r[1] == "0" for r in crows[1:]))
+            with open(epath) as fh:
+                erows = list(csv.reader(fh, delimiter="\t"))
+            self.assertEqual(erows,
+                             [["Signature", "Attributed_Mutations",
+                               "Exposure_Fraction"]])
 
 
 if __name__ == "__main__":
