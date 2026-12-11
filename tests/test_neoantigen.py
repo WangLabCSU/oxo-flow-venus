@@ -1053,7 +1053,11 @@ class IcbLinkageTest(unittest.TestCase):
             self.assertEqual(pt01["msi_bh_pct"], "0.08")
             self.assertEqual(pt01["neo_burden_strong_500nM"], "20")
             self.assertEqual(pt01["neo_frameshift_neoantigens"], "2")
-            self.assertEqual(pt01["note"], "clinical_icb_not_available")
+            # Both the ICB and HLA-LOH legs are absent in this fixture, so
+            # their sentinels appear together (hla_loh side added in #49).
+            self.assertEqual(
+                pt01["note"],
+                "clinical_icb_not_available; hla_loh_not_available")
             pt02 = rows[1]
             # 11.2 mut/Mb coding: legacy context wording, never a label
             self.assertEqual(pt02["tmb_status"],

@@ -98,7 +98,9 @@ class N10N11Wiring(unittest.TestCase):
         shell = rules_of("qc.oxoflow")["wgs_mosdepth"]["shell"]
         self.assertIn("--by 1000000", shell)
         self.assertIn("--thresholds 10,20", shell)
-        self.assertNotIn("per-base", shell)
+        # The explicit guard is --no-per-base; a bare assertNotIn("per-base")
+        # would fail on that very flag (it contains the substring).
+        self.assertIn("--no-per-base", shell)
 
     def test_multiqc_scans_alignqc_with_anchors(self):
         qc = rules_of("qc.oxoflow")

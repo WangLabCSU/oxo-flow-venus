@@ -42,6 +42,7 @@ TOOL_META = {
     "signature": ("SigProfiler", "Bergstrom et al. 2019, Nature"),
     "STAR": ("STAR", "Dobin et al. 2013, Genome Biology"),
     "featureCounts": ("featureCounts", "Liao et al. 2014, Bioinformatics"),
+    "mosdepth": ("mosdepth", "Pedersen & Quinlan 2018, Bioinformatics"),
     "vep": ("vep-rs", "Natera open source (Rust); GRCh38 cache v113"),
     "dnbc4tools": ("dnbc4tools", "DNBC4Tools 3.0 (BGI)"),
     "run_ascat": (
@@ -100,6 +101,17 @@ VERIFIED_VERSIONS = [
 
 INTERPRETERS = {"python3", "python", "Rscript", "bash", "sh", "/bin/bash"}
 
+# Shell housekeeping commands that stage files or emit constant tables. When a
+# rule's whole command is housekeeping (``printf ... > report/x.tsv``,
+# ``cp manta/... deliver/...``), there is no analytical tool to attribute — the
+# first token is ``mkdir`` purely by execution order. Returning the base would
+# print a nonsense tool cell ("mkdir") into a clinical methods table, so these
+# yield "" and the caller renders "—".
+HOUSEKEEPING = {
+    "mkdir", "cp", "mv", "rm", "ln", "touch", "chmod", "chown",
+    "echo", "printf", "cd", "export", "set", "true",
+}
+
 
 def first_word(cmd: str) -> str:
     m = re.match(r"\s*(\S+)", cmd)
@@ -116,14 +128,36 @@ def unwrap_bash_c(cmd: str) -> str | None:
     m = re.search(r"\bbash\s+-c\s+'(.*)'", cmd, re.S)
     if not m:
         return None
-    return re.sub(r"^\s*set\s+-[euo\w]+\s+pipefail\s*", "", m.group(1))
+    # Prelude separator is a NEWLINE in engine-recorded commands; tolerate a
+    # trailing ``;`` too so hand-written/legacy forms strip cleanly.
+    return re.sub(r"^\s*set\s+-[euo\w]+\s+pipefail\s*;?\s*", "", m.group(1))
+
+
+def _key_hit(tok: str, key: str) -> bool:
+    """True when a token names the tool behind ``key``.
+
+    A token matches by identity (``tok == key``) or by a non-underscore
+    continuation: upstream tool binaries and filenames concatenate or
+    dash/dot-join (``msisensor-pro``, ``runWorkflow.py``, ``picard.jar``)
+    while this pipeline's own scripts and tables are snake_case
+    (``msi_frameshift_join.py``, ``report/msi_cohort.tsv``). Raising the bar
+    only for ``_`` continuations is what keeps the 3-char key ``msi`` from
+    matching every ``msi_*`` artifact — without it, seven rules (5 report +
+    1 clinical + 1 neoantigen) were mislabelled MSIsensor/Niu et al. in the
+    methods table (20261211 audit).
+    """
+    if not tok:
+        return False
+    if tok == key:
+        return True
+    return tok.startswith(key) and tok[len(key):len(key) + 1] != "_"
 
 
 def _meta_scan(cmd: str) -> tuple[str, str] | None:
     base = Path(first_word(cmd)).name
     tokens = [Path(t).name for t in cmd.split()]
     for key, meta in TOOL_META.items():
-        if base.startswith(key) or any(t == key or t.startswith(key) for t in tokens):
+        if _key_hit(base, key) or any(_key_hit(t, key) for t in tokens):
             return meta
     return None
 
@@ -154,7 +188,11 @@ def tool_name(cmd: str) -> str:
     meta = _meta_scan(cmd)
     if meta:
         return meta[0]
-    return _scripts_tool(cmd)
+    name = _scripts_tool(cmd)
+    # A rule whose whole command is file-staging or constant-table housekeeping
+    # has no analytical tool; report it as unknown rather than naming a shell
+    # builtin ("mkdir") in a clinical methods table.
+    return "" if name in HOUSEKEEPING else name
 
 
 def citation_for(cmd: str) -> str:
@@ -318,8 +356,8 @@ def main() -> int:
                 probe = cmd + " " + " ".join(
                     str(x) for x in (rule.get("input") or [])
                 )
-                tool = tool_name(probe) if probe.strip() else "—"
-                cit = citation_for(probe) if probe.strip() else ""
+                tool = tool_name(probe) or "—"
+                cit = citation_for(probe)
                 # No record: rotated out of the engine's rolling window, or
                 # never instantiated in this cohort (paired-only rules in a
                 # tumor-only run) — do NOT claim success for either case.
