@@ -1,5 +1,11 @@
 # Venus (启明星)
 
+[![CI](https://github.com/WangLabCSU/oxo-flow-venus/actions/workflows/ci.yml/badge.svg)](https://github.com/WangLabCSU/oxo-flow-venus/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![engine: oxo-flow](https://img.shields.io/badge/engine-oxo--flow-informational)](https://github.com/Traitome/oxo-flow)
+[![release](https://img.shields.io/github/v/tag/WangLabCSU/oxo-flow-venus?label=release&sort=semver)](https://github.com/WangLabCSU/oxo-flow-venus/tags)
+[![GitHub last commit](https://img.shields.io/github/last-commit/WangLabCSU/oxo-flow-venus)](https://github.com/WangLabCSU/oxo-flow-venus/commits/main)
+
 **Venus** is a tumor multi-omics pipeline built on [oxo-flow](https://github.com/Traitome/oxo-flow), covering the full path from raw FASTQ to a cohort clinical report: somatic SNV/indel calling, copy-number analysis, bulk RNA-seq, single-cell RNA-seq, and an auto-generated methods section.
 
 ## What it does
