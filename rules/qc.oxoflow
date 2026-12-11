@@ -226,8 +226,18 @@ cd ../..
 
 # Collector: one row per DNA sample -> mapping rate / duplicate rate / insert
 # size / GC / depth / >=10x,20x fractions / sex-check (N11) / contamination
-# disclosure. Empty expand (no DNA group) yields a header-only table so the
-# report chain stays resolvable for scRNA-only cohorts.
+# disclosure.
+#
+# Companion pair (see the tumor_only convention documented in venus.oxoflow):
+# the two rules below share this output and are gated on complementary values
+# of config.has_dna, which is set manually by the operator (no group-injection
+# builtin exists, so the key cannot be derived from config/groups.tsv). The
+# active variant does the real per-sample collect; the _nodna variant has an
+# empty input list and writes the header-only table, so the report chain stays
+# resolvable for cohorts with no DNA samples. Do NOT rely on an empty
+# expand_inputs to produce a header-only table: over an undefined/absent group
+# list the engine injects the literal token (e.g.
+# qc/alignqc/config.samples_DNA.flagstat) into {input} verbatim.
 [[rules]]
 name = "wgs_alignqc_summary"
 description = "Collect per-sample WGS alignment QC into cohort table (incl. sex check)"
@@ -237,6 +247,7 @@ expand_inputs = [
     { pattern = "qc/alignqc/{sample}.mosdepth.summary.txt", variables = { sample = "config.samples_DNA" } },
     { pattern = "qc/alignqc/{sample}.mosdepth.thresholds.bed.gz", variables = { sample = "config.samples_DNA" } },
 ]
+when = "config.has_dna == 'true'"
 output = ["qc/alignqc/wgs_alignqc_summary.tsv"]
 # Keep: report-facing QC table (cohort_tables + clinical_report).
 protected_output = ["qc/alignqc/wgs_alignqc_summary.tsv"]
@@ -250,4 +261,27 @@ python {config.venus_tools}/collect_alignqc.py \
     --inputs {input} \
     --output {output} \
     2> {log}
+"""
+
+# Companion to wgs_alignqc_summary for cohorts with NO DNA samples
+# (config.has_dna == 'false'). Shares the same output/protected_output, carries
+# an explicit empty input list, and writes the header-only table (columns match
+# COLUMNS in scripts/collect_alignqc.py) so the report chain stays resolvable.
+[[rules]]
+name = "wgs_alignqc_summary_nodna"
+description = "Write header-only WGS alignment QC cohort table (no-DNA cohort)"
+input = []
+output = ["qc/alignqc/wgs_alignqc_summary.tsv"]
+protected_output = ["qc/alignqc/wgs_alignqc_summary.tsv"]
+log = "logs/wgs_alignqc_summary.log"
+threads = 2
+memory = "4G"
+environment = { pixi = "envs/report/pixi.toml" }
+when = "config.has_dna == 'false'"
+shell = """
+mkdir -p qc/alignqc logs && \
+printf 'sample\ttotal_reads\tmapped_pct\tduplicate_pct\tinsert_size_median\tinsert_size_average\tinsert_size_stdev\tgc_pct\tmean_depth\tcoverage_10x_pct\tcoverage_20x_pct\tsex_x_ratio\tsex_y_ratio\tpredicted_sex\tcontamination_freemix\n' \
+    > qc/alignqc/wgs_alignqc_summary.tsv && \
+printf '[wgs_alignqc_summary_nodna] no-DNA cohort: header-only table\n' \
+    > logs/wgs_alignqc_summary.log
 """

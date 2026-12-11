@@ -300,6 +300,18 @@ run_bqsr = "true"
 # list of paired-only pairs; documented in README "Tumor-only cohorts").
 tumor_only = "false"
 
+# DNA-input presence flag for report gating: "true" = the cohort has
+# at least one DNA sample (a DNA group in config/groups.tsv). String flag
+# (same convention as tumor_only; when-comparisons compare strings). The
+# DNA-anchored cohort collector wgs_alignqc_summary is gated on
+# has_dna == "true"; its companion wgs_alignqc_summary_nodna
+# (== "false", input = []) writes the header-only table so the report
+# chain stays resolvable for cohorts with no DNA samples. The engine has no
+# builtin to test a group presence from config/groups.tsv, so this key MUST
+# be set by the operator: default "true" keeps existing (DNA-bearing) runs
+# unchanged; a no-DNA run passes --arg has_dna=false.
+has_dna = "true"
+
 # ---------------------------------------------------------------------------
 # Chromosome scatter values
 # ---------------------------------------------------------------------------

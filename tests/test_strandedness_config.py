@@ -86,12 +86,20 @@ class N10N11Wiring(unittest.TestCase):
             self.assertIn(name, qc, name)
             self.assertEqual(qc[name].get("when"),
                              "wildcard.assay == 'wgs'", name)
-        # the collector is cohort-level: no per-sample gate, but it must fan
-        # out over the DNA group and produce a header-only table when empty
+        # the collector is cohort-level: no per-sample gate, but it fans out
+        # over the DNA group; it is gated on config.has_dna so that a cohort
+        # with no DNA samples uses the header-only companion below.
         self.assertIn("wgs_alignqc_summary", qc)
-        self.assertIsNone(qc["wgs_alignqc_summary"].get("when"))
+        self.assertEqual(qc["wgs_alignqc_summary"].get("when"),
+                         "config.has_dna == 'true'")
         expand = {e["pattern"] for e in qc["wgs_alignqc_summary"]["expand_inputs"]}
         self.assertIn("qc/alignqc/{sample}.mosdepth.summary.txt", expand)
+        # companion: no-DNA cohort -> header-only table on the SAME output path
+        self.assertIn("wgs_alignqc_summary_nodna", qc)
+        nodna = qc["wgs_alignqc_summary_nodna"]
+        self.assertEqual(nodna.get("when"), "config.has_dna == 'false'")
+        self.assertEqual(nodna.get("input"), [])
+        self.assertEqual(nodna.get("output"), qc["wgs_alignqc_summary"].get("output"))
 
     def test_mosdepth_no_whole_genome_perbase(self):
         # windowed --by keeps the ~100GB-class per-base output off disk
