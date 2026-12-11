@@ -137,6 +137,7 @@ expand_inputs = [{ pattern = "rna/star/{sample}/{sample}.Log.final.out", variabl
 output = ["rna/qc/rna_qc_summary.tsv"]
 # Keep: report-facing QC table (cohort_tables + clinical_report).
 protected_output = ["rna/qc/rna_qc_summary.tsv"]
+log = "logs/rna_qc_summary.log"
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
@@ -145,7 +146,7 @@ mkdir -p rna/qc logs && \
 python {config.venus_tools}/summarize_star_logs.py \
     --logs {input} \
     --output {output} \
-    2> logs/rna_qc_summary.log
+    2> {log}
 """
 
 # Per-sample RNA fusion screen (N12 audit 20261104) — parse STAR's

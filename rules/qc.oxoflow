@@ -240,6 +240,7 @@ expand_inputs = [
 output = ["qc/alignqc/wgs_alignqc_summary.tsv"]
 # Keep: report-facing QC table (cohort_tables + clinical_report).
 protected_output = ["qc/alignqc/wgs_alignqc_summary.tsv"]
+log = "logs/wgs_alignqc_summary.log"
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
@@ -248,5 +249,5 @@ mkdir -p qc/alignqc logs && \
 python {config.venus_tools}/collect_alignqc.py \
     --inputs {input} \
     --output {output} \
-    2> logs/wgs_alignqc_summary.log
+    2> {log}
 """
