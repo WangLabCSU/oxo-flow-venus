@@ -11,11 +11,13 @@ Two categories exist by design:
 1. **Repo-tracked** (`resources/`, committed) — small, stable, versioned with
    the pipeline. Currently: `resources/cosmic_v3.1_sbs96_grch38.txt` (COSMIC
    v3.1 SBS96 signature matrix, consumed by `signature_fit`).
-2. **Host-path references** (absolute paths in `venus.oxoflow` config) — too
-   large or too site-specific to commit. Each is listed below with origin and
-   verification. Defaults assume the `lab-wsx-in` host layout
-   (`/home/data/reference/`); every entry includes the rebuild/re-download
-   command so another site can reconstruct them.
+2. **Host-path references** — too large or too site-specific to commit. Each
+   is listed below with origin and verification, and every entry includes the
+   rebuild/re-download command so another site can reconstruct them. In the
+   **shipped repo template** these `[config]` values are relative `refdata/`
+   placeholders so a fresh clone validates without the files present (the
+   gated contract -- see README); the resolved production paths use the
+   `lab-wsx-in` host layout documented throughout this page.
 
 Host reference root: `/home/data/reference/`. Since 2026-10-11 every asset
 below lives physically under this single shared root. Two config strings still

@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Changed
+- **Fleet-conformance: path defaults are now relative placeholders.** Every
+  absolute `/home/data/...` value in `venus.oxoflow [config]` is rewritten to a
+  relative `refdata/<name>` placeholder, and the gated contract is documented
+  in the `[config]` header and README (Reference data (gated contract)).
+  Reason: the community fleet check runs on a runner where `/home/data` does
+  not exist, so the 19 ungated rules that consumed an absolute reference raised
+  E010 (`input file does not exist`) and the fleet status read venus as
+  **failing**. With placeholders the workflow validates/lints/dry-runs clean
+  as cloned (19 fewer errors, +19 benign W020 warnings under the fleet's
+  warnings-accepted policy); the plan is byte-identical (85 nodes). Real runs
+  are unchanged -- each cohort workdir ships its own self-contained
+  `venus.oxoflow` with resolved absolute paths.
 - Cohort-neutrality (audit N4): the repo is no longer tied to one tumor type.
   `notes/interpretation.md` was a CRC-specific narrative ("10 CRC patients")
   tracked in the repo **and** read as the `--notes` input of `clinical_report`

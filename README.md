@@ -331,6 +331,33 @@ strategy treats it is catalogued in
 - [pixi](https://pixi.sh) on PATH (workflow environments are resolved per rule into `.oxo-flow/pixi/`)
 - Reference data (see `venus.oxoflow [config]` for the exact keys): GRCh38 FASTA + BWA-MEM2 index, STAR index + GENCODE GTF, GATK resource bundle (dbsnp/mills/gnomad/PoN), vep-rs binary + JSON cache, single-cell reference for dnbc4tools, CNVkit normal reference for tumor-only CNV.
 
+## Reference data (gated contract)
+
+Every `[config]` path default in `venus.oxoflow` is a **relative placeholder**
+(e.g. `genome_fa = "refdata/GRCh38.d1.vd1.fa"`). The files are deliberately not
+shipped: the reference set is tens of GB and site-specific, so a fresh clone
+cannot contain it. This is the port's **gated contract** — the workflow is
+complete and structurally valid as cloned, but *running* it requires an operator
+to provide the references. Consequently the catalog's health checks run with the
+gate closed (`dry-run` validates the DAG without touching a single input; see
+[the fleet's live-testing doc](https://github.com/oxo-flow-community/oxo-flow-community.github.io/blob/main/docs/about/live-testing.md)),
+and the catalog entry's `quickstart_note` says so.
+
+To lift the gate, resolve the placeholders against your machine:
+
+```bash
+# either edit the keys in place, or override per run:
+oxo-flow run --arg genome_fa=/data/ref/GRCh38.d1.vd1.fa \
+  --arg gencode_gtf=/data/ref/gencode.v47.gtf ...
+```
+
+`docs/refdata.md` is the authoritative inventory: for each key it records the
+host path used by our production cohorts, the source/version, and a
+rebuild-or-re-download command. Rules for keys consumed by gated (opt-in)
+modules — `run_tcr`, `run_hla_rna`, ASCAT/ecDNA inputs, class-II predictors —
+only fire when that module is switched on, so an unresolved placeholder for an
+unused module never blocks a run.
+
 ## Quick start
 
 ```bash
@@ -342,7 +369,8 @@ cd oxo-flow-venus
 #    single-cell FASTQs keep their library naming — see rules/scrna.oxoflow
 # 2. Edit config/pairs.tsv and config/groups.tsv for your cohort
 #    (groups.tsv assigns each sample id an assay: wgs / rnaseq / scrna)
-# 3. Point the absolute paths in venus.oxoflow [config] at your references
+# 3. Resolve the refdata/ placeholders in venus.oxoflow [config] to your
+#    references (see Reference data (gated contract) above)
 
 # Validate, then run
 oxo-flow validate
