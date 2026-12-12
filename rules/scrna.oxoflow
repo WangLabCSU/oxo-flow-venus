@@ -151,6 +151,7 @@ protected_output = ["scrna/cohort_clusters.tsv"]
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
+when = "len(config.samples_scRNA) > 0"
 shell = """
 mkdir -p logs && \
 python {config.venus_tools}/scrna_integrate.py \

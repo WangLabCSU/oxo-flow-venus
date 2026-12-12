@@ -99,7 +99,7 @@ protected_output = ["ascat/cohort_ascat.tsv"]
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
-when = "config.tumor_only != 'true'"
+when = "config.tumor_only != 'true' && len(config.pairs_list) > 0"
 shell = """
 mkdir -p ascat logs && \
 python {config.venus_tools}/collect_ascat.py \

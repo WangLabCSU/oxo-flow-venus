@@ -88,10 +88,14 @@ class N10N11Wiring(unittest.TestCase):
                              "wildcard.assay == 'wgs'", name)
         # the collector is cohort-level: no per-sample gate, but it fans out
         # over the DNA group; it is gated on config.has_dna so that a cohort
-        # with no DNA samples uses the header-only companion below.
+        # with no DNA samples uses the header-only companion below. The
+        # `len(...) > 0` conjunct keeps the rule skippable when a subset run
+        # (e.g. `--samples first:1` selecting only non-DNA samples) empties the
+        # DNA group — otherwise the engine aborts on "expand_inputs but zero
+        # concrete inputs". Semantics are unchanged on a full run.
         self.assertIn("wgs_alignqc_summary", qc)
         self.assertEqual(qc["wgs_alignqc_summary"].get("when"),
-                         "config.has_dna == 'true'")
+                         "config.has_dna == 'true' && len(config.samples_DNA) > 0")
         expand = {e["pattern"] for e in qc["wgs_alignqc_summary"]["expand_inputs"]}
         self.assertIn("qc/alignqc/{sample}.mosdepth.summary.txt", expand)
         # companion: no-DNA cohort -> header-only table on the SAME output path

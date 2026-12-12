@@ -326,6 +326,7 @@ protected_output = [
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/clinical/pixi.toml" }
+when = "len(config.pairs_list) > 0"
 shell = """
 mkdir -p report logs && \
 python {config.venus_tools}/clinical_cohort.py \

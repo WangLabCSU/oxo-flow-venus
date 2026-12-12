@@ -120,6 +120,7 @@ protected_output = ["rna/counts/cohort.gene_counts.txt"]
 threads = 2
 memory = "8G"
 environment = { pixi = "envs/report/pixi.toml" }
+when = "len(config.samples_bulkRNA) > 0"
 shell = """
 mkdir -p rna/counts logs && \
 python {config.venus_tools}/merge_counts.py \
@@ -141,6 +142,7 @@ log = "logs/rna_qc_summary.log"
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
+when = "len(config.samples_bulkRNA) > 0"
 shell = """
 mkdir -p rna/qc logs && \
 python {config.venus_tools}/summarize_star_logs.py \
@@ -200,6 +202,7 @@ protected_output = ["report/fusion_screen_cohort.tsv"]
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
+when = "len(config.samples_bulkRNA) > 0"
 shell = """
 mkdir -p report logs && \
 python {config.venus_tools}/collect_fusion.py \

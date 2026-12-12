@@ -82,6 +82,7 @@ protected_output = ["report/scrna_metrics.tsv"]
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
+when = "len(config.samples_scRNA) > 0"
 shell = """
 mkdir -p report logs && \
 python {config.venus_tools}/scrna_metrics.py \
@@ -119,7 +120,7 @@ environment = { pixi = "envs/report/pixi.toml" }
 # keeps cohort_tables alive. A MIXED cohort (some pairs with a control, some
 # without) still fails here on the tumor-only pairs — see README
 # "Tumor-only cohorts".
-when = "config.tumor_only != 'true'"
+when = "config.tumor_only != 'true' && len(config.pairs_list) > 0"
 shell = """
 mkdir -p report logs && \
 python {config.venus_tools}/collect_msi.py \
@@ -185,6 +186,7 @@ protected_output = [
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
+when = "len(config.pairs_list) > 0"
 shell = """
 mkdir -p report logs && \
 python {config.venus_tools}/collect_ecdna.py \
@@ -222,6 +224,7 @@ protected_output = ["report/cohort_summary.tsv"]
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
+when = "len(config.pairs_list) > 0"
 shell = """
 mkdir -p report logs && \
 python {config.venus_tools}/cohort_tables.py \
@@ -247,6 +250,7 @@ protected_output = ["report/neoantigen_cohort.tsv"]
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
+when = "len(config.pairs_list) > 0"
 shell = """
 mkdir -p report logs && \
 python {config.venus_tools}/collect_neoantigen.py \
@@ -274,7 +278,7 @@ protected_output = ["report/hla_loh_cohort.tsv"]
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
-when = "config.run_hla_loh == 'true' && config.tumor_only != 'true'"
+when = "config.run_hla_loh == 'true' && config.tumor_only != 'true' && len(config.pairs_list) > 0"
 shell = """
 mkdir -p report logs && \
 python {config.venus_tools}/collect_hla_loh.py \

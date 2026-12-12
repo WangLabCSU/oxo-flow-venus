@@ -130,6 +130,7 @@ log = "logs/multiqc.log"
 threads = 4
 memory = "8G"
 environment = { pixi = "envs/qc/pixi.toml" }
+when = "len(config.samples_DNA) > 0 || len(config.samples_bulkRNA) > 0 || len(config.samples_scRNA) > 0"
 shell = """
 mkdir -p qc/multiqc logs && \
 multiqc qc/trim qc/fastqc scrna/fastqc qc/alignqc align rna/star rna/counts \
@@ -247,7 +248,7 @@ expand_inputs = [
     { pattern = "qc/alignqc/{sample}.mosdepth.summary.txt", variables = { sample = "config.samples_DNA" } },
     { pattern = "qc/alignqc/{sample}.mosdepth.thresholds.bed.gz", variables = { sample = "config.samples_DNA" } },
 ]
-when = "config.has_dna == 'true'"
+when = "config.has_dna == 'true' && len(config.samples_DNA) > 0"
 output = ["qc/alignqc/wgs_alignqc_summary.tsv"]
 # Keep: report-facing QC table (cohort_tables + clinical_report).
 protected_output = ["qc/alignqc/wgs_alignqc_summary.tsv"]
