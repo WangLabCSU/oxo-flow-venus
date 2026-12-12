@@ -116,7 +116,7 @@
     "wgs_mosdepth"
   ],
   "excluded": [],
-  "rule_count": 82,
+  "rule_count": 81,
   "tools": [
     "fastp",
     "fastqc",
