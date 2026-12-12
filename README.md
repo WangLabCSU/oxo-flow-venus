@@ -1,5 +1,11 @@
 # Venus (启明星)
 
+<!-- oxo-flow-badges:start -->
+[![oxo-flow](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/oxo-flow-community/oxo-flow-community.github.io/status/badges/oxo-flow-venus-rating.json&cacheSeconds=300)](https://oxo-flow-community.github.io/status/)
+[![live](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/oxo-flow-community/oxo-flow-community.github.io/status/badges/oxo-flow-venus-live.json&cacheSeconds=300)](https://oxo-flow-community.github.io/status/)
+[![upstream](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/oxo-flow-community/oxo-flow-community.github.io/status/badges/oxo-flow-venus-upstream.json&cacheSeconds=300)](https://oxo-flow-community.github.io/status/)
+<!-- oxo-flow-badges:end -->
+
 [![CI](https://github.com/WangLabCSU/oxo-flow-venus/actions/workflows/ci.yml/badge.svg)](https://github.com/WangLabCSU/oxo-flow-venus/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![engine: oxo-flow](https://img.shields.io/badge/engine-oxo--flow-informational)](https://github.com/Traitome/oxo-flow)
