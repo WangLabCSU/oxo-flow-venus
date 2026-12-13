@@ -149,7 +149,7 @@ class TumorScopeGate(unittest.TestCase):
         suppressed when the cohort declares colorectal."""
         bm, th = run_interpret(self.tmp.name, [empty_snv()], [
             ["BRCA1", "deletion", "-1.5", "0", "17:1-2(1.0Mb)",
-             "", "gastric", "PARP context", "", "III"]], [],
+             "", "gastric", "PARP context", "III"]], [],
             tumor_type="colorectal")
         bio = [b for b in bm if b["biomarker"].startswith("BRCA1")][0]
         self.assertEqual(bio["nmpa_key"], "BRCA1/2 loss (somatic, context)")
@@ -159,7 +159,7 @@ class TumorScopeGate(unittest.TestCase):
     def test_gastric_row_kept_in_gastric_cohort(self):
         _, th = run_interpret(self.tmp.name, [empty_snv()], [
             ["BRCA1", "deletion", "-1.5", "0", "17:1-2(1.0Mb)",
-             "", "gastric", "PARP context", "", "III"]], [],
+             "", "gastric", "PARP context", "III"]], [],
             tumor_type="gastric_gej")
         row = [t for t in th if "olaparib" in t["therapy"]]
         self.assertTrue(row and "context only" in row[0]["region_or_approval"])
@@ -199,7 +199,7 @@ class Behaviors(unittest.TestCase):
     def test_erbb2_amp_wires_her2_rows(self):
         bm, th = run_interpret(self.tmp.name, [empty_snv()], [
             ["ERBB2", "focal_amplification", "3.1", "12", "17:35-38(0.5Mb)",
-             "yes", "gastric/GEJ", "anti-HER2", "", "II"]], [])
+             "yes", "gastric/GEJ", "anti-HER2", "II"]], [])
         bio = [b for b in bm if b["biomarker"].startswith("ERBB2")]
         self.assertTrue(bio and bio[0]["amp_tier"] == "II")
         ths = {t["therapy"] for t in th if t["biomarker"].startswith("ERBB2")}

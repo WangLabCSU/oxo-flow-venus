@@ -856,8 +856,9 @@ class ScrnaCorroborationTest(unittest.TestCase):
             _, cands2, _ = run_report(tmp, rows_text, hla)
             self.assertNotIn("scrna_pct_expressing", cands2[0])
             self.assertNotIn("scrna_note", cands2[0])
-            self.assertEqual(sorted(cands2[0].keys()),
-                             sorted(nr.CAND_COLS))
+            self.assertEqual(
+                sorted(cands2[0].keys()),
+                sorted(nr.CAND_COLS + nr.FLAG_COLS + nr.IMMUNO_CAND_COLS))
             # md: caveat bullet + extended top-N table
             self.assertIn("over ALL filtered cells", md)
             self.assertIn("no malignant-cell annotation", md)
