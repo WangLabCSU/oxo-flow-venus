@@ -286,6 +286,11 @@ def main():
     ap.add_argument("--civic-assertion-tsv", required=True)
     ap.add_argument("--kb-tag", default="")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--tumor-id", default="",
+                    help="VCF sample name of the tumor. Resolved by NAME so a "
+                         "paired normal-first VCF cannot silently supply the "
+                         "normal's AF/AD/DP. Falls back to the first sample.")
+    ap.add_argument("--normal-id", default="")
     args = ap.parse_args()
 
     variants, by_protein, by_clinvar, by_coord, by_interval = load_civic(
@@ -298,7 +303,16 @@ def main():
     fields = csq_field_names(vcf)
     if not fields:
         sys.exit("[clinical_tier] CSQ Format header not found — not a vep-rs VCF?")
-    sample = list(vcf.header.samples)[0] if vcf.header.samples else ""
+    _samples = list(vcf.header.samples)
+    if args.tumor_id:
+        if args.tumor_id in _samples:
+            sample = args.tumor_id
+        else:
+            sys.exit(f"[clinical_tier] --tumor-id {args.tumor_id!r} not among VCF "
+                     f"samples {_samples} — refusing to guess (paired VCFs list "
+                     f"the normal first).")
+    else:
+        sample = _samples[0] if _samples else ""
 
     rows = []
     for rec in vcf.fetch():

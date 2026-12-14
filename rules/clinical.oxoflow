@@ -80,6 +80,7 @@ python {config.venus_tools}/clinical_tier.py \
     --civic-evidence-tsv {input[4]} \
     --civic-assertion-tsv {input[5]} \
     --kb-tag '{config.clinical_kb_tag}' \
+    --tumor-id '{experiment}' \
     --out {output[3]} \
     2> logs/clinical_tier_{pair_id}.log
 """
