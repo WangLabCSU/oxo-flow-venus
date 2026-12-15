@@ -384,15 +384,16 @@ and one cohort page. Tool choices were verified against actual packages
 - **Immunogenicity layer (P0-1) — multi-predictor consensus, not a single
   oracle.** Independent benchmarks show no single immunogenicity predictor
   dominates (single-tool AUC ~0.7 in TESLA; IMMREP25 near chance on unseen
-  peptides), so the class-I channel runs four immunogenicity/presentation
-  predictors in parallel — PRIME 2.1, BigMHC_IM, BigMHC_EL and MixMHCpred
-  3.0 — and keeps **every raw score as a column** (compute-all,
+  peptides), so the class-I channel runs four class-I predictors in
+  parallel — PRIME 2.1 (immunogenicity), BigMHC_IM (immunogenicity), BigMHC_EL
+  (presentation) and MixMHCpred 3.0 (binding) — and keeps **every raw score as
+  a column** (compute-all,
   annotate-only) rather than picking one winner. `neoantigen_report.py`
   preserves the legacy PRIME-percentile `flag_immunogenic` untouched and
   adds two parallel non-destructive views: `flag_immuno_bigmhc` (BigMHC_IM
   path) and `flag_immuno_consensus` (multi-predictor agreement), because
-  pVACtools emits no percentile for BigMHC_EL and scores from the two tool
-  families are not on a common percentile scale. All three tools are
+  pVACtools emits no percentile for BigMHC (EL or IM) and scores from the
+  two tool families are not on a common percentile scale. All three tools are
   academic-licensed (PRIME/MixMHCpred: LICR academic non-commercial; BigMHC:
   JHU academic license), consistent with the project's academic-only scope;
   see docs/refdata.md §11 for license and deploy details.

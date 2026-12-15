@@ -31,7 +31,7 @@
 | Signatures | in-house SBS96 counter + NNLS vs COSMIC v3.1 | `report/signatures/{pair}.sbs96.counts.tsv`, `report/signatures/{pair}.exposures.tsv` |
 | Bulk RNA | 2-pass STAR, featureCounts | BAM, gene-count matrix, alignment metrics, fusion screening candidates |
 | Single-cell | dnbc4tools (`--chemistry {config.scrna_chemistry}`); QC summaries in dependency-light Python | count matrix, QC/clustering metrics |
-| Neoantigen | SpecHLA (DNA HLA typing) → VEP+Wildtype/Frameshift plugins → pVACseq/pVACfuse (class-I binding: MHCflurry, MixMHCpred, PRIME, BigMHC_IM/EL; class-II: MHCnuggetsII, MixMHC2pred) | `neoantigen/{pair}.candidates.tsv` + `.summary.tsv` + `.report.md`, optional pVACview review app; immunogenicity views (`flag_immuno_bigmhc`, `flag_immuno_consensus`) added non-destructively alongside legacy `flag_immunogenic` |
+| Neoantigen | SpecHLA (DNA HLA typing) → VEP+Wildtype/Frameshift plugins → pVACseq/pVACfuse (class-I binding: MHCflurry, MixMHCpred; immunogenicity: PRIME, BigMHC_IM; presentation: BigMHC_EL; class-II: MHCnuggetsII, MixMHC2pred) | `neoantigen/{pair}.candidates.tsv` + `.summary.tsv` + `.report.md`, optional pVACview review app; immunogenicity views (`flag_immuno_bigmhc`, `flag_immuno_consensus`) added non-destructively alongside legacy `flag_immunogenic` |
 | Report | venus helper scripts | cohort TSV, TMB, clinical report with methods generated from what actually ran |
 
 Analysis modes:

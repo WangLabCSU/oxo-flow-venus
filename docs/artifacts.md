@@ -206,7 +206,7 @@ chr-scattered pattern.
 | `scrna_corroboration` ×pairs | `scrna_corr/{pair_id}.tsv` (protected) | (undeclared-class) | opt-in `run_scrna_corr`; per-gene %positive from the pair's filter_feature.h5ad (no malignant annotation — caveat in report text) |
 | `neoantigen_report_scrna` ×pairs | (same 3 paths as `neoantigen_report`) | (undeclared-class) | complementary when-gate twin adding `--scrna-corr`; exactly one of the two runs per pair |
 | `msi_frameshift_page` ×1 | `report/msi_frameshift_cohort.{tsv,md}` | (undeclared-class) | MSI-H × frameshift join page; every missing cell is the explicit sentinel `not_available` (see `scripts/msi_frameshift_join.py`) |
-| `icb_linkage_page` ×1 | `report/icb_linkage_cohort.{tsv,md}` (protected) | (undeclared-class) | MSI/TMB × neoantigen burden × HLA-LOH cross-evidence page (PRIME/BigMHC_IM consensus counts from `report/neoantigen_cohort.tsv`); every unavailable side is `not_available` (see `scripts/icb_linkage.py`) |
+| `icb_linkage_page` ×1 | `report/icb_linkage_cohort.{tsv,md}` (protected) | (undeclared-class) | MSI/TMB × neoantigen burden × HLA-LOH cross-evidence page (burden counts from `report/neoantigen_cohort.tsv`); every unavailable side is `not_available` (see `scripts/icb_linkage.py`; rule lives in `rules/report.oxoflow`) |
 
 ### HLA QC (`rules/hla_qc.oxoflow`, venus#31 P1 items 3+4)
 
