@@ -45,7 +45,7 @@ scripts/verify_refdata.sh    # from the repo root, on the reference host
 | ASCAT G1000 hg38 WGS set | `ascat_refdir` | ASCAT 3.2 / Zenodo 14008443 | see §8 |
 | MSIsensor reference list | (derived) | generated per run | see §9 |
 | Clinical KB (CIViC dump + ClinVar VCF) | `civic_*_tsv`, `clinvar_vcf` | CIViC monthly + ClinVar weekly | see §10 |
-| Neoantigen: Perl-VEP cache + plugins, MHCflurry models, SpecHLA db | `vep_perl_cache`, `vep_plugins_dir`, `mhcflurry_data_dir` | VEP 113 layout / MHCflurry 2.x models | see §11 |
+| Neoantigen: Perl-VEP cache + plugins, MHCflurry models, SpecHLA db, PRIME 2.1 + MixMHCpred 3.0 + BigMHC | `vep_perl_cache`, `vep_plugins_dir`, `mhcflurry_data_dir`, `prime_dir`, `mixmhcpred_dir`, `bigmhc_shim_dir` | VEP 113 layout / MHCflurry 2.x models / PRIME 2.1 / MixMHCpred 3.0 / BigMHC | see §11 |
 | ecDNA: AmpliconSuite data repo | `aa_data_repo` | suite install.sh bundle | see §12 |
 
 ---
@@ -287,9 +287,12 @@ checks), monthly refresh; rules then read the local snapshot offline.
 | SpecHLA 1.0.12 | bioconda (`spechla`), IMGT HLA db bundled (repo `db/`, MIT) | MIT — redistributable | `envs/hla` (pixi) |
 | pVACtools 7.1.5 | bioconda (`pvactools`) | BSD-3-Clause-Clear | `envs/pvac` (pixi) |
 | MHCflurry 2.x | bioconda (`mhcflurry`) | Apache-2.0 — models pre-fetched by `scripts/prepare_neoantigen_ref.sh` into `/home/data/reference/mhcflurry_data` | via `envs/pvac` |
+| PRIME 2.1 | GfellerLab/PRIME tag V2.1 (github) → `/home/data/reference/PRIME-2.1` | **LICR academic license — free for academic/non-commercial use only; for-profit needs a license from LICR** (README; cite Gfeller et al. *Cell Systems* 2023) | `config.prime_dir` (repo default `refdata/PRIME-2.1`); `lib/PRIME.x` is rebuilt for Linux (`g++ -O3 PRIME.cc -o PRIME.x`) — the shipped x is macOS Mach-O |
+| MixMHCpred 3.0 | GfellerLab/MixMHCpred master (github) → `/home/data/reference/MixMHCpred-3.0` | **LICR academic license — non-commercial** (README; cite Tadros et al. *Genome Medicine* 2025) | `config.mixmhcpred_dir` (repo default `refdata/MixMHCpred-3.0`); Python deps from `envs/pvac`; needs `mafft` (installed in `envs/pvac` via pixi); launcher `-h` first line must read `MixMHCpred3.0` (PRIME's version check) |
+| BigMHC_IM / BigMHC_EL | griffithlab/bigmhc editable pypi dep in `envs/pvac/pixi.toml`; source at `/home/data/reference/bigmhc_src` | **JHU Academic License — non-commercial free** (LICENSE) | via `envs/pvac`; pVACtools calls the bare binary name `bigmhc_predict`, resolved through `config.bigmhc_shim_dir` (`/home/data/reference/bin/bigmhc_predict`), which pins `-j 4 -b 2048` because pVACtools forwards no thread/batch args and the CLI default (192 workers) OOM-killed the slice |
 | NetMHCpan 4.1b / NetMHCIIpan | `services.healthtech.dtu.dk` | **DTU academic license — no redistribution, commercial use paid** | **excluded from P0**; operator may install manually into `/home/data/reference/dtu_mhc` (prepare script audits presence) |
-| TRUST4 1.1.10 | bioconda (`trust4`), repo liulab-dfci/TRUST4 | MIT (LICENSE.txt, verified via GitHub API) — redistributable | `envs/tcr` (pixi; **no pixi.lock yet — generate on the server**, see PR note) + `scripts/prepare_trust4_ref.sh` for `bcrtcr.fa` + `human_IMGT+C.fa` |
-| arcasHLA 0.6.0 | bioconda (`arcashla`), repo RabadanLab/arcasHLA (org Irrational1 is gone) | GPL-3.0 (verified via GitHub API) — redistributable | `envs/arcas` (pixi; **no pixi.lock yet — generate on the server**) + `scripts/prepare_arcas_ref.sh` (arcasHLA builds its `dat/` index inside the env prefix) |
+| TRUST4 1.1.10 | bioconda (`trust4`), repo liulab-dfci/TRUST4 | MIT (LICENSE.txt, verified via GitHub API) — redistributable | `envs/tcr` (pixi; lock tracked at `envs/tcr/pixi.lock`) + `scripts/prepare_trust4_ref.sh` for `bcrtcr.fa` + `human_IMGT+C.fa` |
+| arcasHLA 0.6.0 | bioconda (`arcashla`), repo RabadanLab/arcasHLA (org Irrational1 is gone) | GPL-3.0 (verified via GitHub API) — redistributable | `envs/arcas` (pixi; lock tracked at `envs/arcas/pixi.lock`) + `scripts/prepare_arcas_ref.sh` (arcasHLA builds its `dat/` index inside the env prefix) |
 | spechla-loh | SpecHLA 1.0.12's built-in `cal.hla.copy.pl` | MIT (ships with SpecHLA) | via `envs/hla` — no new env. DASH is **not** packaged on bioconda/PyPI (checked 2026-11); the LOH rule uses spechla-loh instead, see `rules/hla_qc.oxoflow` + docs/method-rationale.md |
 | pVACview (pVACtools entry point) | ships in the `pvactools` wheel | BSD-3-Clause-Clear (same) | `envs/pvac` for the Python launcher — but it execs an **operator-side R Shiny stack** (21 CRAN packages; see README "Reviewing candidates in pVACview"): R bring-up stays outside the pixi lock policy by design |
 
@@ -303,6 +306,26 @@ tumor-only organoid cohort (near-clonal tumor; ASCAT needs matched normal) —
 pvactools then estimates purity directly from the variant VAFs. pvactools 7.x has
 no `--tumor-ploidy` argument. Class-II predictions report as not_run until DTU
 tools are installed.
+
+Immunogenicity layer (P0-1): the class-I predictor list includes MixMHCpred,
+PRIME, BigMHC_EL and BigMHC_IM, all resolved as bare names along the `PATH`
+exported in `rules/neoantigen.oxoflow` (`{config.bigmhc_shim_dir}`,
+`{config.prime_dir}`, `{config.mixmhcpred_dir}`, `{config.mixmhc2pred_dir}`,
+`{config.pvac_env_bin}`). pVACtools writes every predictor's raw score as a
+native per-method column in `all_epitopes` (`{METHOD} MT Immunogenicity Score`)
+and the best-allele percentile into `Best MT Immunogenicity Percentile` /
+`... Method` (PRIME and BigMHC_IM emit percentiles; pVACtools emits no
+percentile for BigMHC_EL). `neoantigen_report.py` carries these through as
+additive columns (`immuno_method`, `immuno_pct`, `flag_immuno_bigmhc`,
+`flag_immuno_consensus`, `prime_im_score`, `bigmhc_im_score`,
+`bigmhc_el_score`, `mixmhcpred_score`) alongside the legacy PRIME-only
+`flag_immunogenic`; `collect_neoantigen.py` pivots the corresponding cohort
+counts (`flag_immunogenic_count`, `immuno_predictor_count`,
+`flag_immuno_bigmhc_count`, `flag_immuno_consensus_count`). The
+`icb_linkage_page` rule (`scripts/icb_linkage.py`) joins these cohort counts
+with MSI status, TMB and HLA-LOH into `report/icb_linkage_cohort.{tsv,md}` —
+every unavailable side is an explicit `not_available` sentinel rather than an
+implied zero.
 
 The offline-VEP deployment for this rule is SEPARATE from §5's vep-rs setup:
 config keys `vep_perl_cache` (standard Ensembl cache layout the Perl VEP can

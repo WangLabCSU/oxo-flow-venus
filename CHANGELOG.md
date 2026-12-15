@@ -47,6 +47,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Doc counts reconciled: `docs/artifacts.md` coverage statement 81 → **82**
     rules (matches `metadata.json`); CHANGELOG census protected 593 → **693**
     (the two 1,553-file census docs now agree).
+- Neoantigen doc drift + test-suite dependency gate:
+  - `tests/run_all.py` gained `test_clinical_tier_tumor_id.py` in
+    `OPTIONAL_DEPS` (pandas + pysam): the test subprocess-drives
+    `scripts/clinical_tier.py`, so on a dependency-free python3 the child
+    exited `ModuleNotFoundError` and the suite reported a FAIL instead of
+    the intended SKIP. Suite is now 14/14 clean everywhere; all three
+    pandas/pysam-dependent tests pass under `envs/clinical`.
+  - `docs/refdata.md` §11 gained PRIME 2.1, MixMHCpred 3.0 and BigMHC rows
+    (licenses, deploy paths, `bigmhc_shim_dir` thread/batch rationale) plus
+    the P0-1 immunogenicity data-flow paragraph; the stale "no pixi.lock yet"
+    wording for `envs/tcr` / `envs/arcas` was corrected (both locks are
+    tracked).
+  - `README.md` neoantigen row, `docs/artifacts.md` (`pvacseq_run`,
+    `neoantigen_cohort`, `icb_linkage_page`), `docs/method-rationale.md`
+    (P0-1 multi-predictor consensus rationale + references) and CHANGELOG
+    now describe the already-merged P0-1 immunogenicity layer / icb_linkage.
+  - `scripts/clinical_tier.py`: removed the unused `--normal-id` argument
+    (zero callers — `rules/clinical.oxoflow` passes only `--tumor-id`;
+    `--normal-id` on `rules/annotation.oxoflow` belongs to `vcf2maf_light.py`).
 
 ### Added
 - Tumor-type gate for the curated NMPA/CSCO therapy table (P1). The table
@@ -69,6 +88,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skip-path backfill recipe (write up-to-date outputs' digests into
   `checksums` in place; no re-execution) for workdirs first run without
   `--provenance`.
+- neoantigen immunogenicity layer P0-1 (venus#31): class-I predictors extended
+  from MHCflurry to MHCflurry + MixMHCpred 3.0 + PRIME 2.1 + BigMHC_EL +
+  BigMHC_IM (`neo_predictors` / `neo_predictors_seq`; new config keys
+  `prime_dir`, `mixmhcpred_dir`, `bigmhc_shim_dir` wired into the
+  `rules/neoantigen.oxoflow` PATH export). pVACtools carries each predictor's
+  raw score natively; `neoantigen_report.py` adds non-destructive columns
+  (`immuno_method`, `immuno_pct`, `flag_immuno_bigmhc`,
+  `flag_immuno_consensus`, `prime_im_score`, `bigmhc_im_score`,
+  `bigmhc_el_score`, `mixmhcpred_score`) while keeping legacy PRIME-only
+  `flag_immunogenic` semantics unchanged; `collect_neoantigen.py` pivots the
+  new cohort counts (`flag_immunogenic_count` now populated,
+  `immuno_predictor_count`, `flag_immuno_bigmhc_count`,
+  `flag_immuno_consensus_count`). New `icb_linkage_page` rule
+  (`scripts/icb_linkage.py`) emits `report/icb_linkage_cohort.{tsv,md}`
+  joining MSI status, TMB, neoantigen burden and HLA-LOH with explicit
+  `not_available` sentinels. Academic-licensed tools (see docs/refdata.md
+  §11).
 - neoantigen module P1 (venus#31): pVACfuse fusion-neoantigen prediction
   (paired Manta PASS + tumor-only candidateSV complementary twins,
   `scripts/manta_to_arriba.py`); TRUST4 TCRβ clonotypes from bulk RNA

@@ -23,6 +23,9 @@ REPO = HERE.parent
 OPTIONAL_DEPS = {
     "test_clinical_interpret.py": ["pandas"],
     "test_clinical_tier.py": ["pandas", "pysam"],
+    # The subprocess test drives scripts/clinical_tier.py, which imports pandas
+    # and pysam; without them the child exits ModuleNotFoundError.
+    "test_clinical_tier_tumor_id.py": ["pandas", "pysam"],
     "test_sbs96_fit.py": ["numpy", "scipy"],
 }
 

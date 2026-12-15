@@ -381,6 +381,25 @@ and one cohort page. Tool choices were verified against actual packages
   the dnbc4tools h5ad carries no malignant-cell annotation, so %positive
   is over ALL filtered cells — a coarse "is the gene expressed at all"
   signal, never tumor-cell prevalence.
+- **Immunogenicity layer (P0-1) — multi-predictor consensus, not a single
+  oracle.** Independent benchmarks show no single immunogenicity predictor
+  dominates (single-tool AUC ~0.7 in TESLA; IMMREP25 near chance on unseen
+  peptides), so the class-I channel runs four immunogenicity/presentation
+  predictors in parallel — PRIME 2.1, BigMHC_IM, BigMHC_EL and MixMHCpred
+  3.0 — and keeps **every raw score as a column** (compute-all,
+  annotate-only) rather than picking one winner. `neoantigen_report.py`
+  preserves the legacy PRIME-percentile `flag_immunogenic` untouched and
+  adds two parallel non-destructive views: `flag_immuno_bigmhc` (BigMHC_IM
+  path) and `flag_immuno_consensus` (multi-predictor agreement), because
+  pVACtools emits no percentile for BigMHC_EL and scores from the two tool
+  families are not on a common percentile scale. All three tools are
+  academic-licensed (PRIME/MixMHCpred: LICR academic non-commercial; BigMHC:
+  JHU academic license), consistent with the project's academic-only scope;
+  see docs/refdata.md §11 for license and deploy details.
+
+**References.** Gfeller et al. 2023, *Cell Systems* — PRIME; Albert et al.
+2023, *Nat Mach Intell* (doi:10.1038/s42256-023-00694-6) — BigMHC; Tadros et
+al. 2025, *Genome Medicine* — MixMHCpred 3.0.
 - **MSI-H x frameshift cohort page.** `msi_frameshift_page` joins the
   cohort-wide `frameshift_neoantigens` counts (frameshift-derived among
   strong binders, from `report/neoantigen_cohort.tsv`) with the MSI

@@ -199,13 +199,14 @@ chr-scattered pattern.
 | `vep_reannotate_plugins` ×pairs | `neoantigen/{pair_id}/vep_plugins.vcf.gz` + `.tbi` | (undeclared-class: no marker) | plugin CSQ fields pVACtools requires; regenerable from the PASS VCF in minutes |
 | `hla_type_dna` ×DNA-samples | `hla/{sample}/hla.result.txt`, `hla/{sample}.alleles.tsv` | (undeclared-class) | SpecHLA typing; extract FASTQs under `hla/{sample}/` are D-class |
 | `gene_symbol_map` ×1 | `ref/gene_symbols.tsv` | (undeclared-class) | GTF-derived gene_id→symbol cache |
-| `pvacseq_run` ×pairs | `neoantigen/{pair_id}/filtered.tsv`, `alleles.txt` | (undeclared-class) | `run/` dir (MHC_Class_I predictions) is D-class scratch |
+| `pvacseq_run` ×pairs | `neoantigen/{pair_id}/filtered.tsv`, `alleles.txt` | (undeclared-class) | `run/` dir (MHC_Class_I predictions) is D-class scratch; carries the predictor-native immunogenicity score columns (PRIME/BigMHC_IM/BigMHC_EL/MixMHCpred) |
 | `neoantigen_report` ×pairs | `neoantigen/{pair_id}.{candidates.tsv,summary.tsv,report.md}` | (undeclared-class) | per-patient burden deliverables |
 | `pvacfuse_run_paired` ×pairs | `neoantigen/{pair_id}/{fuse.filtered.tsv,fuse.alleles.txt}` | (undeclared-class) | pVACfuse on Manta PASS SV via `manta_to_arriba.py`; `fuse_run/` scratch is D-class |
 | `pvacfuse_run_tumoronly` ×pairs | `neoantigen/{pair_id}/{fuse.candidate.filtered.tsv,fuse.alleles.txt}` | (undeclared-class) | complementary when-gate twin on candidateSV — distinct filename so unscored calls are never confused with PASS-scored ones |
 | `scrna_corroboration` ×pairs | `scrna_corr/{pair_id}.tsv` (protected) | (undeclared-class) | opt-in `run_scrna_corr`; per-gene %positive from the pair's filter_feature.h5ad (no malignant annotation — caveat in report text) |
 | `neoantigen_report_scrna` ×pairs | (same 3 paths as `neoantigen_report`) | (undeclared-class) | complementary when-gate twin adding `--scrna-corr`; exactly one of the two runs per pair |
 | `msi_frameshift_page` ×1 | `report/msi_frameshift_cohort.{tsv,md}` | (undeclared-class) | MSI-H × frameshift join page; every missing cell is the explicit sentinel `not_available` (see `scripts/msi_frameshift_join.py`) |
+| `icb_linkage_page` ×1 | `report/icb_linkage_cohort.{tsv,md}` (protected) | (undeclared-class) | MSI/TMB × neoantigen burden × HLA-LOH cross-evidence page (PRIME/BigMHC_IM consensus counts from `report/neoantigen_cohort.tsv`); every unavailable side is `not_available` (see `scripts/icb_linkage.py`) |
 
 ### HLA QC (`rules/hla_qc.oxoflow`, venus#31 P1 items 3+4)
 
@@ -232,6 +233,8 @@ chr-scattered pattern.
 | `msi_cohort_tumoronly` | (same path) | — | defined, 0 instances (paired cohort) |
 | `ecdna_cohort` ×1 | `report/cohort_ecdna.tsv` + `report/ecdna_genes.tsv` | **A** | see ecDNA module table |
 | `cohort_tables` ×1 | `report/cohort_summary.tsv` | **A** | |
+| `neoantigen_cohort` ×1 | `report/neoantigen_cohort.tsv` | **A** | cohort neoantigen burden + immunogenicity counts (legacy PRIME `flag_immunogenic_count` and parallel BigMHC/consensus counts) |
+| `icb_linkage_page` ×1 | `report/icb_linkage_cohort.{tsv,md}` | **A** | MSI/TMB × neoantigen burden × HLA-LOH cross-evidence page |
 | `clinical_report` ×1 | `report/venus_clinical_report.md` + `.html` | **A** | final deliverable |
 
 ### Clinical interpretation (`rules/clinical.oxoflow`, added post-0.5.0)

@@ -290,7 +290,6 @@ def main():
                     help="VCF sample name of the tumor. Resolved by NAME so a "
                          "paired normal-first VCF cannot silently supply the "
                          "normal's AF/AD/DP. Falls back to the first sample.")
-    ap.add_argument("--normal-id", default="")
     args = ap.parse_args()
 
     variants, by_protein, by_clinvar, by_coord, by_interval = load_civic(
