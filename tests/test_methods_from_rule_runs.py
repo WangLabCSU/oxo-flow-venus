@@ -292,6 +292,245 @@ class ToolIdentity(unittest.TestCase):
         self.assertIn("Pedersen", mfr.citation_for(cmd))
 
 
+class CommandIdentityScan(unittest.TestCase):
+    def test_multiqc_not_hijacked_by_data_arg(self):
+        cmd = ('pixi run --manifest-path e/pixi.toml bash -c '
+               "'set -euo pipefail\n"
+               "multiqc qc/trim qc/fastqc scrna/fastqc --outdir qc/multiqc "
+               "--force'")
+        self.assertEqual(mfr.tool_name(cmd), 'MultiQC')
+        self.assertIn('Ewels', mfr.citation_for(cmd))
+
+    def test_sbs96_fit_script_identity_not_signature_dir(self):
+        cmd = ('pixi run --manifest-path envs/signature/pixi.toml bash -c '
+               "'set -euo pipefail\n"
+               "mkdir -p '\''report/signatures'\''\n"
+               "mkdir -p report/signatures logs && python "
+               "/repo/scripts/sbs96_fit.py --maf deliver/GC01.maf "
+               "--signatures resources/cosmic_v3.1_sbs96_grch38.txt "
+               "--counts-out report/signatures/GC01.sbs96.counts.tsv'")
+        self.assertEqual(mfr.tool_name(cmd), 'sbs96_fit.py')
+
+    def test_vep_perl_plugins_resolve_to_ensembl_perl(self):
+        cmd = ('pixi run --manifest-path envs/vep_perl/pixi.toml bash -c '
+               "'set -euo pipefail\n"
+               "vep --input_file a.vcf.gz --offline --cache "
+               "--dir_cache /home/data/reference/vep_cache_perl "
+               "--dir_plugins /home/data/reference/vep_plugins "
+               "--plugin Wildtype --plugin Frameshift'")
+        self.assertEqual(mfr.tool_name(cmd), 'Ensembl VEP (Perl)')
+        self.assertIn('McLaren', mfr.citation_for(cmd))
+
+    def test_vep_rs_resolves_to_vep_rs(self):
+        cmd = ('pixi run --manifest-path envs/varcall/pixi.toml bash -c '
+               "'set -euo pipefail\n"
+               "/home/data/reference/vep-rs/vep-0.3.1-x86_64-unknown-linux-gnu/"
+               "vep --input_file a.vcf.gz --json_cache "
+               "/home/data/reference/vep_cache --assembly GRCh38'")
+        self.assertEqual(mfr.tool_name(cmd), 'vep-rs')
+
+    def test_pvacseq_resolves_to_pvactools_not_helper_script(self):
+        cmd = ('pixi run --manifest-path envs/pvac/pixi.toml bash -c '
+               "'set -euo pipefail\n"
+               "mkdir -p neoantigen/GC01\n"
+               "python /repo/scripts/pvac_alleles.py --alleles-tsv "
+               "hla/GC01-TD.alleles.tsv --out neoantigen/GC01/alleles.txt "
+               "&& ALLELES=$(cat neoantigen/GC01/alleles.txt) "
+               "&& pvacseq run neoantigen/GC01/vep_plugins.vcf.gz GC01-TD "
+               "\"$ALLELES\" MHCflurry MixMHCpred PRIME BigMHC_EL BigMHC_IM "
+               "neoantigen/GC01/run --binding-threshold 500'")
+        self.assertEqual(mfr.tool_name(cmd), 'pVACtools (pVACseq)')
+        self.assertIn('Hurt', mfr.citation_for(cmd))
+
+    def test_pvacfuse_resolves_to_pvactools_not_helper_script(self):
+        cmd = ('pixi run --manifest-path envs/pvac/pixi.toml bash -c '
+               "'set -euo pipefail\n"
+               "python /repo/scripts/manta_to_arriba.py --vcf in.vcf.gz "
+               "--output f.tsv 2> logs/x.log && python "
+               "/repo/scripts/pvac_alleles.py --out alleles.txt && "
+               "pvacfuse run f.tsv GC01 \"$ALLELES\" MHCflurry MixMHCpred "
+               "PRIME BigMHC_EL BigMHC_IM fuse_run --binding-threshold 500'")
+        self.assertEqual(mfr.tool_name(cmd), 'pVACtools (pVACfuse)')
+        self.assertIn('Hurt', mfr.citation_for(cmd))
+
+    def test_predictor_option_values_do_not_hijack_report(self):
+        cmd = ('pixi run --manifest-path envs/pvac/pixi.toml bash -c '
+               "'set -euo pipefail\n"
+               "python /repo/scripts/neoantigen_report.py "
+               "--candidates neoantigen/GC01/run/MHC_I.all_epitopes.tsv "
+               "--predictors '\''MHCflurry MixMHCpred PRIME BigMHC_EL "
+               "BigMHC_IM'\'' --out report/neoantigen.tsv'")
+        self.assertEqual(mfr.tool_name(cmd), 'neoantigen_report.py')
+
+    def test_ascat_rscript_still_resolves(self):
+        cmd = ('pixi run --manifest-path envs/ascat/pixi.toml bash -c '
+               "'set -euo pipefail\n"
+               "Rscript /repo/scripts/run_ascat.R --tumor t.bam --out a.tsv'")
+        self.assertEqual(mfr.tool_name(cmd), 'ASCAT')
+
+    def test_command_identities_basics(self):
+        ids = mfr.command_identities(
+            'export FOO=1 && cd x && python3 /a/b.py --x y '
+            '&& java -jar /z/picard.jar T')
+        self.assertEqual(ids, ['export', 'cd', 'python3', 'b.py',
+                               'java', 'picard.jar'])
+
+
+class SkippedWhenStatus(unittest.TestCase):
+    def _run(self, rules_text, checkpoint):
+        with tempfile.TemporaryDirectory() as td:
+            wd = Path(td)
+            _write(wd / 'rules' / 'mod.oxoflow', rules_text)
+            wf = _write(wd / 'venus.oxoflow',
+                        '[[include]]\npath = "rules/mod.oxoflow"\n')
+            cp = _write(wd / 'checkpoint.json', json.dumps(checkpoint))
+            out = wd / 'methods.md'
+            proc = subprocess.run(
+                [sys.executable,
+                 os.path.join(REPO, 'scripts', 'methods_from_rule_runs.py'),
+                 '--checkpoint', str(cp),
+                 '--rules-dir', str(wd / 'rules'),
+                 '--workflow', str(wf),
+                 '--output', str(out)],
+                capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return out.read_text()
+
+    def _row(self, text, rule):
+        for line in text.splitlines():
+            if line.startswith(f'| `{rule}` |'):
+                return line
+        self.fail(f'row {rule} not found')
+
+    def test_gated_off_stale_failed_rr_is_skipped(self):
+        rules = ('[[rules]]\nname = "ascat_cohort"\n'
+                 'when = "config.x == \'\'"\nshell = "Rscript run_ascat.R"\n')
+        cp = {
+            'rule_runs': {'ascat_cohort': {'exit_code': 1,
+                                           'command': 'Rscript run_ascat.R'}},
+            'when_verdicts': {'ascat_cohort': False},
+            'completed_rules': [],
+        }
+        row = self._row(self._run(rules, cp), 'ascat_cohort')
+        self.assertIn('skipped (when condition false', row)
+        self.assertNotIn('exit 1', row)
+
+    def test_gated_off_stale_success_rr_is_skipped(self):
+        rules = ('[[rules]]\nname = "clinical_oncokb_skip"\n'
+                 'when = "config.t == \'\'"\nshell = "mkdir -p logs && cp a b"\n')
+        cp = {
+            'rule_runs': {'clinical_oncokb_skip': {
+                'exit_code': 0, 'command': 'mkdir -p logs && cp a b'}},
+            'when_verdicts': {'clinical_oncokb_skip': False},
+            'completed_rules': [],
+        }
+        row = self._row(self._run(rules, cp), 'clinical_oncokb_skip')
+        self.assertIn('skipped (when condition false', row)
+        self.assertNotIn('success', row)
+
+    def test_gated_off_no_rr_is_skipped_not_missing(self):
+        rules = ('[[rules]]\nname = "hla_loh_cohort"\n'
+                 'when = "config.y == \'\'"\nshell = "python hla_loh_join.py"\n')
+        cp = {
+            'rule_runs': {},
+            'when_verdicts': {'hla_loh_cohort': False},
+            'completed_rules': [],
+        }
+        row = self._row(self._run(rules, cp), 'hla_loh_cohort')
+        self.assertIn('skipped (when condition false', row)
+        self.assertNotIn('no checkpoint record', row)
+
+    def test_stale_false_but_completed_rule_stays_success(self):
+        rules = ('[[rules]]\nname = "icb_linkage_page"\n'
+                 'shell = "python icb_linkage_page.py"\n')
+        cp = {
+            'rule_runs': {'icb_linkage_page': {
+                'exit_code': 0, 'command': 'python icb_linkage_page.py'}},
+            'when_verdicts': {'icb_linkage_page': False},
+            'completed_rules': ['icb_linkage_page'],
+        }
+        row = self._row(self._run(rules, cp), 'icb_linkage_page')
+        self.assertIn('✓ success', row)
+        self.assertNotIn('skipped', row)
+
+    def test_mixed_instances_active_and_skipped(self):
+        rules = ('[[rules]]\nname = "pvacseq_run"\n'
+                 'when = "config.z != \'\'"\n'
+                 'shell = "pvacseq run a b"\n')
+        cp = {
+            'rule_runs': {
+                'pvacseq_run_GC01': {'exit_code': 0,
+                                     'command': 'pvacseq run a b'},
+                'pvacseq_run_GC02': {'exit_code': 0,
+                                     'command': 'pvacseq run a b'},
+            },
+            'when_verdicts': {'pvacseq_run_GC01': True,
+                              'pvacseq_run_GC02': False},
+            'completed_rules': ['pvacseq_run_GC01'],
+        }
+        row = self._row(self._run(rules, cp), 'pvacseq_run')
+        self.assertIn('✓ success (1 instance(s))', row)
+        self.assertIn('1 skipped (when false)', row)
+
+    def test_no_verdict_no_rr_stays_no_checkpoint_record(self):
+        rules = ('[[rules]]\nname = "qc_fastp"\n'
+                 'shell = "fastp -i a -o b"\n')
+        cp = {'rule_runs': {}, 'when_verdicts': {}, 'completed_rules': []}
+        row = self._row(self._run(rules, cp), 'qc_fastp')
+        self.assertIn('no checkpoint record', row)
+
+
+class VersionsTable(unittest.TestCase):
+    def test_predictor_versions_present(self):
+        names = {t for t, _, _ in mfr.VERIFIED_VERSIONS}
+        for t in ('PRIME', 'MixMHCpred', 'MixMHC2pred', 'BigMHC',
+                  'MHCnuggetsII'):
+            self.assertIn(t, names)
+
+    def test_version_citations_resolve(self):
+        cited = {meta[0]: meta[1] for meta in mfr.TOOL_META.values()}
+        cited.update(mfr.VERSION_CITATIONS)
+        self.assertIn('McLaren', cited.get('Ensembl VEP (Perl)', ''))
+        self.assertIn('Hurt', cited.get('pvactools', ''))
+        self.assertIn('Luo', cited.get('SpecHLA', ''))
+        self.assertIn('CIViC', cited.get('CIViC', ''))
+        self.assertIn('Gfeller', cited.get('PRIME', ''))
+        self.assertIn('Tadros', cited.get('MixMHCpred', ''))
+        self.assertIn('Albert', cited.get('BigMHC', ''))
+
+    def test_no_stdout_mined_bogus_version_rows(self):
+        with tempfile.TemporaryDirectory() as td:
+            wd = Path(td)
+            _write(wd / 'rules' / 'mod.oxoflow',
+                   '[[rules]]\nname = "ampliconsuite"\n'
+                   'shell = "AmpliconSuite-pipeline.py -s x"\n')
+            wf = _write(wd / 'venus.oxoflow',
+                        '[[include]]\npath = "rules/mod.oxoflow"\n')
+            cp = _write(wd / 'checkpoint.json', json.dumps({
+                'rule_runs': {'ampliconsuite_GC01': {
+                    'exit_code': 0,
+                    'command': 'AmpliconSuite-pipeline.py -s x',
+                    'stdout_tail': 'AmpliconArchitect version 1.6.r1\n'
+                                   'Python version 3.12.15\n'}},
+                'when_verdicts': {},
+                'completed_rules': ['ampliconsuite_GC01'],
+            }))
+            out = wd / 'methods.md'
+            proc = subprocess.run(
+                [sys.executable,
+                 os.path.join(REPO, 'scripts', 'methods_from_rule_runs.py'),
+                 '--checkpoint', str(cp),
+                 '--rules-dir', str(wd / 'rules'),
+                 '--workflow', str(wf),
+                 '--output', str(out)],
+                capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            text = out.read_text()
+            self.assertNotIn('1.6.r1', text)
+            self.assertNotIn('3.12.15', text)
+            self.assertNotIn('captured from run stdout', text)
+
+
 class ShortenCmd(unittest.TestCase):
     def test_whitespace_collapsed(self):
         self.assertEqual(mfr.shorten_cmd("a   b\n\tc"), "a b c")

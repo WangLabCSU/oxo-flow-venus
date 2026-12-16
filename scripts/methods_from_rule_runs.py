@@ -67,6 +67,25 @@ TOOL_META = {
         "OncoKB",
         "Chakravarty et al. 2017, JCO PO (academic API, token-gated)",
     ),
+    "pvacseq": ("pVACtools (pVACseq)", "Hurt et al. 2019, Genome Med 11:78"),
+    "pvacfuse": ("pVACtools (pVACfuse)", "Hurt et al. 2019, Genome Med 11:78"),
+}
+
+# Version-table citations keyed by the DISPLAY NAME used in VERIFIED_VERSIONS.
+# TOOL_META display names are merged in first; this map fills the tools whose
+# version rows are not a TOOL_META key (Perl VEP vs the vep-rs key, the pixi
+# env packages, and the neoantigen predictors). Tools with no locally
+# verifiable journal citation stay blank rather than invent one.
+VERSION_CITATIONS = {
+    "Ensembl VEP (Perl)": "McLaren et al. 2016, Genome Biol 17:122",
+    "pvactools": "Hurt et al. 2019, Genome Med 11:78",
+    "SpecHLA": "Luo et al. 2024, Nat Biotechnol 42:1318",
+    "CIViC": ("CIViC monthly dump (CC0); AMP tiers per VICC "
+              "meta-knowledgebase, Wagner et al. 2020, Nat Genet"),
+    "PRIME": "Gfeller et al. 2023, Cell Systems",
+    "MixMHCpred": "Tadros et al. 2025, Genome Medicine",
+    "BigMHC": ("Albert et al. 2023, Nat Mach Intell; "
+               "doi:10.1038/s42256-023-00694-6"),
 }
 
 # Versions verified from pipeline-run artifacts (BAM @PG VN records, per-run
@@ -92,6 +111,11 @@ VERIFIED_VERSIONS = [
     ("Ensembl VEP (Perl)", "113 (ensembl 113.58650ec; cache 113_GRCh38)", "neoantigen reannotation; refdata §11"),
     ("pvactools", "7.1.5", "pixi env (pypi)"),
     ("MHCflurry", "2.0.6", "pixi env (pypi; pvactools pin)"),
+    ("PRIME", "2.1", "reference dir /home/data/reference/PRIME-2.1 (README v2.1; refdata §11)"),
+    ("MixMHCpred", "3.0", "reference dir /home/data/reference/MixMHCpred-3.0 (refdata §11)"),
+    ("MixMHC2pred", "2.0.2", "reference dir NEWS.md; refdata §11"),
+    ("BigMHC", "1.0.1", "pixi env (editable pypi; setup.py version)"),
+    ("MHCnuggetsII", "2.4.1", "pixi env (pypi mhcnuggets pin)"),
     ("SpecHLA", "1.0.12", "pixi env (bioconda; IMGT db bundled)"),
     ("NetMHCpan/NetMHCIIpan", "not installed (P0 excluded)", "DTU academic license"),
     ("dnbc4tools", "3.0", "scrna run log (--version)"),
@@ -153,12 +177,70 @@ def _key_hit(tok: str, key: str) -> bool:
     return tok.startswith(key) and tok[len(key):len(key) + 1] != "_"
 
 
+_CMD_SEP = re.compile(r"&&|\|\||;|\n|\|")
+_CMD_LEAD = re.compile(
+    r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+"
+    r"|then\s+|do\s+|else\s+|[({]\s*|!\s*|time\s+|exec\s+|env\s+)"
+)
+_INTERP_ARG = {"python", "python3", "Rscript", "bash", "sh", "perl"}
+
+
+def command_identities(cmd: str) -> list[str]:
+    """Basenames of commands INVOKED by ``cmd``, in execution order.
+
+    Splits on shell operators and strips leading env assignments / control
+    keywords, so only the leading word of each command segment is recorded
+    (plus the script argument of an interpreter, or the jar of ``java``).
+    Option values and data-file arguments are deliberately NOT identities —
+    the old token scan let ``--predictors '... MixMHCpred PRIME ...'`` or
+    ``multiqc qc/fastqc ...`` hijack the rule's tool attribution.
+    """
+    out: list[str] = []
+    for seg in _CMD_SEP.split(cmd):
+        s = seg.strip()
+        for _ in range(8):
+            s2 = _CMD_LEAD.sub("", s).strip()
+            if s2 == s:
+                break
+            s = s2
+        w = s.split()
+        if not w:
+            continue
+        cw = Path(w[0]).name
+        out.append(cw)
+        if cw in _INTERP_ARG:
+            args = [x for x in w[1:] if not x.startswith("-")]
+            if args:
+                out.append(Path(args[0].strip("\"'")).name)
+        elif cw == "java":
+            for i, x in enumerate(w):
+                if x == "-jar" and i + 1 < len(w):
+                    out.append(Path(w[i + 1].strip("\"'")).name)
+                    break
+    return out
+
+
+def _is_vep_perl(cmd: str) -> bool:
+    # Both the Rust (vep-rs) and Perl (ensembl-vep) wrappers are named `vep`;
+    # plugins + the Perl cache dir only exist in the Perl path.
+    return ("--dir_plugins" in cmd or "vep_perl" in cmd
+            or "vep_cache_perl" in cmd)
+
+
+def _vep_meta(cmd: str) -> tuple[str, str]:
+    if _is_vep_perl(cmd):
+        return ("Ensembl VEP (Perl)",
+                "McLaren et al. 2016, Genome Biol 17:122")
+    return TOOL_META["vep"]
+
+
 def _meta_scan(cmd: str) -> tuple[str, str] | None:
-    base = Path(first_word(cmd)).name
-    tokens = [Path(t).name for t in cmd.split()]
-    for key, meta in TOOL_META.items():
-        if _key_hit(base, key) or any(_key_hit(t, key) for t in tokens):
-            return meta
+    for t in command_identities(cmd):
+        for key, meta in TOOL_META.items():
+            if _key_hit(t, key):
+                if key == "vep":
+                    return _vep_meta(cmd)
+                return meta
     return None
 
 
@@ -255,6 +337,30 @@ def load_manifest(
     return manifest
 
 
+def _attribute_keys(keys, manifest):
+    # Map manifest rule name -> checkpoint keys attributed to it.
+    # Longest-first so ascat_cohort_tumoronly is never mis-attributed to
+    # its prefix sibling ascat_cohort.
+    names = sorted(
+        (r.get('name', '?') for rules in manifest.values() for r in rules),
+        key=len, reverse=True,
+    )
+    attributed = {}
+    for key in keys:
+        for name in names:
+            if key == name or key.startswith(name + '_'):
+                attributed.setdefault(name, []).append(key)
+                break
+    return attributed
+
+
+def attribute_when_verdicts(when_verdicts, manifest):
+    return {
+        name: {k: when_verdicts[k] for k in keys}
+        for name, keys in _attribute_keys(when_verdicts, manifest).items()
+    }
+
+
 def attribute_rule_runs(
     rule_runs: dict, manifest: "OrderedDict[str, list[dict]]"
 ) -> dict[str, dict[str, dict]]:
@@ -269,18 +375,10 @@ def attribute_rule_runs(
     rule names LONGEST-FIRST so ``ascat_cohort_tumoronly`` is never
     mis-attributed to its prefix-sibling ``ascat_cohort``.
     """
-    names = sorted(
-        (r.get("name", "?") for rules in manifest.values() for r in rules),
-        key=len, reverse=True,
-    )
+    dict_runs = {k: v for k, v in rule_runs.items() if isinstance(v, dict)}
     attributed: dict[str, dict[str, dict]] = {}
-    for key, rec in rule_runs.items():
-        if not isinstance(rec, dict):
-            continue
-        for name in names:
-            if key == name or key.startswith(name + "_"):
-                attributed.setdefault(name, {})[key] = rec
-                break
+    for name, keys in _attribute_keys(dict_runs, manifest).items():
+        attributed[name] = {k: dict_runs[k] for k in keys}
     return attributed
 
 
@@ -310,6 +408,9 @@ def main() -> int:
         )
         return 2
     attributed = attribute_rule_runs(rule_runs, manifest)
+    verdicts = cp.get('when_verdicts', {}) or {}
+    completed = set(cp.get('completed_rules', []) or [])
+    attributed_v = attribute_when_verdicts(verdicts, manifest)
 
     lines: list[str] = ["## Methods (generated from actual pipeline execution)", ""]
     n_rules = sum(len(v) for v in manifest.values())
@@ -320,7 +421,9 @@ def main() -> int:
         f"Verbatim commands are quoted from the run checkpoint for rules "
         f"with checkpoint records (per-instance rules show the instance "
         f"count and one representative command); rules rotated out of the "
-        f"window are listed from the workflow definition only."
+        f"window are listed from the workflow definition only. Rules whose "
+        f"engine-level `when` condition evaluated false are marked skipped "
+        f"even when stale run records remain in the rolling window."
     )
     lines.append("")
 
@@ -334,19 +437,50 @@ def main() -> int:
         for rule in rules:
             name = rule.get("name", "?")
             recs = attributed.get(name) or {}
-            if recs:
-                keys = sorted(recs)
-                rep = recs[keys[0]]
+            vkeys = (attributed_v.get(name) or {})
+            skipped = sorted(
+                k for k, v in vkeys.items()
+                if v is False and k not in completed
+            )
+            keys = sorted(recs)
+            if skipped and not keys:
+                # Gated off by its `when` condition and never executed:
+                # attribute the tool from the workflow template. Do NOT claim
+                # success or "no checkpoint record".
+                cmd = rule.get("shell", "") or rule.get("script", "") or ""
+                probe = cmd + " " + " ".join(
+                    str(x) for x in (rule.get("input") or [])
+                )
+                tool = tool_name(probe) or "—"
+                cit = citation_for(probe)
+                status = (f"skipped (when condition false; "
+                          f"{len(skipped)} instance(s))")
+                cmd_cell = "—"
+            elif skipped and keys and set(keys) <= set(skipped):
+                # Gated off, but stale run record(s) from an earlier window
+                # remain in the checkpoint (possibly with exit 1). The current
+                # verdict is authoritative: it did NOT run.
+                rep_cmd = recs[keys[0]].get("command", "")
+                tool = tool_name(rep_cmd) or "—"
+                cit = citation_for(rep_cmd)
+                status = (f"skipped (when condition false; "
+                          f"{len(skipped)} instance(s))")
+                cmd_cell = "—"
+            elif keys:
+                active = [k for k in keys if k not in set(skipped)]
+                rep = recs[active[0]]
                 cmd = rep.get("command", "")
                 tool = tool_name(cmd) or "—"
                 cit = citation_for(cmd)
-                failed = [k for k in keys if recs[k].get("exit_code") != 0]
+                failed = [k for k in active if recs[k].get("exit_code") != 0]
                 if failed:
                     code = recs[failed[0]].get("exit_code")
                     status = (f"exit {code} "
-                              f"({len(failed)}/{len(keys)} instance(s) failed)")
+                              f"({len(failed)}/{len(active)} instance(s) failed)")
                 else:
-                    status = f"✓ success ({len(keys)} instance(s))"
+                    status = f"✓ success ({len(active)} instance(s))"
+                if skipped:
+                    status += f" + {len(skipped)} skipped (when false)"
                 cmd_cell = f"`{shorten_cmd(cmd)}`" if cmd else "—"
             else:
                 # Rotated out of the checkpoint window: identify the tool from
@@ -367,9 +501,10 @@ def main() -> int:
             lines.append(f"| `{name}` | {tool} | {cit} | {status} | {cmd_cell} |")
         lines.append("")
 
-    # Versions: prefer the verified table (confirmed from this run's BAM @PG
-    # records and per-run logs); additionally mine stdout tails for anything
-    # else that self-reports a version.
+    # Versions: the verified table is authoritative. Generic stdout mining was
+    # removed (20261216 audit): tool self-reporting banners (e.g. an
+    # AmpliconArchitect banner attributed to AmpliconSuite, or Python version
+    # lines) produced bogus duplicate rows.
     lines.append("### Software versions")
     lines.append("")
     lines.append("| Tool | Version | Citation | Version provenance |")
@@ -377,24 +512,10 @@ def main() -> int:
     seen: set[str] = set()
     rows: list[tuple[str, str, str, str]] = []
     cited = {meta[0]: meta[1] for meta in TOOL_META.values()}
+    cited.update(VERSION_CITATIONS)
     for tool, ver, prov in VERIFIED_VERSIONS:
         seen.add(f"{tool} {ver}")
         rows.append((tool, ver, cited.get(tool, ""), prov))
-    for name, rec in rule_runs.items():
-        if not isinstance(rec, dict):
-            continue
-        for key in ("stdout_tail", "stderr_tail"):
-            for line in (rec.get(key) or "").splitlines():
-                m = re.search(r"version[:\s]+([0-9][0-9a-zA-Z.\-_]+)", line, re.I)
-                if m:
-                    tool = tool_name(rec.get("command", ""))
-                    ident = f"{tool} {m.group(1)}"
-                    if ident not in seen:
-                        seen.add(ident)
-                        rows.append(
-                            (tool, m.group(1), cited.get(tool, ""),
-                             "captured from run stdout")
-                        )
     for tool, ver, cit, prov in rows:
         lines.append(f"| {tool} | {ver} | {cit} | {prov} |")
     lines.append("")
