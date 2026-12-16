@@ -32,6 +32,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   type"), and asserts filter barcodes ⊆ raw barcodes. `scrna_metrics_cohort`
   now routes its inputs by basename (`--inputs`); unknown basenames are
   skipped with a warning instead of aborting the cohort table.
+- **N13 hardening follow-up (review LOW findings).** `scrna_qc_doublet.R` now
+  fails loudly when `cluster.csv` is absent (previously warned and emitted
+  zero coverage / NA cosines), rejects empty/NA cluster labels, creates the
+  DecontX log directory before running, and logs coverage wording as
+  "matched in cluster.csv / absent from cluster.csv". `scrna_metrics.py`
+  treats a listed-but-missing QC summary as not assessed (stderr note,
+  `not_assessed(no_cosine)` markers) instead of raising `FileNotFoundError`;
+  docstring clarified that NA source covariates stay blank by design.
+  New test `test_missing_qc_file_listed_keeps_markers`.
 
 ### Changed
 - **Fleet-conformance: path defaults are now relative placeholders.** Every

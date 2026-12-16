@@ -248,6 +248,25 @@ class N13EdgeCases(unittest.TestCase):
             self.assertIn("skipping unrecognized", proc.stderr)
             self.assertEqual(rows["GC01"]["doublet_pct"], "9.0528")
 
+    def test_missing_qc_file_listed_keeps_markers(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "out.tsv")
+            metrics = os.path.join(d, "count", "GC01", "outs", "metrics_summary.xls")
+            os.makedirs(os.path.dirname(metrics), exist_ok=True)
+            with open(metrics, "w") as fh:
+                fh.write(DNBC3_XLS.replace("Pt01", "GC01"))
+            missing = os.path.join(d, "qc", "GC01.doublet_ambient.tsv")
+            proc = subprocess.run(
+                [sys.executable, os.path.join(REPO, "scripts", "scrna_metrics.py"),
+                 "--inputs", metrics, missing, "--output", out],
+                capture_output=True, text=True)
+            with open(out) as fh:
+                rows = {r["sample"]: r for r in csv.DictReader(fh, delimiter="\t")}
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("QC summary missing", proc.stderr)
+            self.assertEqual(rows["GC01"]["ambient_identifiable"],
+                             "not_assessed(no_cosine)")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -26,8 +26,9 @@ fields. When an N13 QC summary is present we report real measurements:
       "not_assessed(no_cosine)" when the cosine is missing/non-numeric.
 Without a QC summary all four columns stay explicit not_assessed markers
 (never blank, never zero) so report consumers can tell "never measured"
-apart from "measured 0". The same holds for every QC_PROMOTE column per
-sample: a column is never silently blank for a measured sample.
+apart from "measured 0". Every other QC_PROMOTE column for a measured
+sample is promoted only when its value is present and finite; a source
+NA/NaN covariate stays blank by design (see tests/test_scrna_metrics.py).
 
 Edge cases: `--metrics` without matching `--samples` is an error (exit 1);
 values "NA"/"NaN" in the QC summary are treated as missing (not promoted);
@@ -180,6 +181,10 @@ def load_qc(paths: list[str]) -> dict[str, dict[str, str]]:
     """Map sample -> QC summary row from N13 summary TSVs."""
     by_sample: dict[str, dict[str, str]] = {}
     for p in paths or []:
+        if not os.path.exists(p):
+            print(f"[scrna_metrics] QC summary missing, treating as not assessed: {p}",
+                  file=sys.stderr)
+            continue
         for rec in read_table(p):
             s = (rec.get("sample") or "").strip()
             if not s:

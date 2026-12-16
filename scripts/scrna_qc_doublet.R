@@ -91,8 +91,8 @@ if (file.exists(cl_path)) {
   keep <- !is.na(idx)
   n_cluster_matched <- sum(keep)
   n_cluster_unmatched <- sum(!keep)
-  message('cluster.csv rows: ', nrow(cl), ' matched to filter cells: ',
-          n_cluster_matched, ' unmatched: ', n_cluster_unmatched)
+  message('filter cells: ', length(bcs), ' matched in cluster.csv: ',
+          n_cluster_matched, ' absent from cluster.csv: ', n_cluster_unmatched)
   if (n_cluster_matched == 0) {
     stop('cluster.csv matches none of the ', length(bcs), ' filter barcodes')
   }
@@ -113,6 +113,10 @@ if (file.exists(cl_path)) {
   }
   ccol <- cname[1]
   clu <- as.character(cl[[ccol]][idx[keep]])
+  if (any(is.na(clu) | !nzchar(trimws(clu)))) {
+    stop('cluster column ', ccol, ' has ', sum(is.na(clu) | !nzchar(trimws(clu))),
+         ' empty/NA label(s) among matched filter cells')
+  }
   cntk <- cnt[, keep, drop = FALSE]
   u <- sort(unique(clu))
   cs <- numeric(length(u))
@@ -135,8 +139,7 @@ if (file.exists(cl_path)) {
   message('cluster ambient cosine: median=', signif(cos_med, 4),
           ' min=', signif(cos_min, 4))
 } else {
-  message('WARNING: cluster.csv not found: ', cl_path,
-          ' (cluster cosines left NA)')
+  stop('cluster.csv not found: ', cl_path)
 }
 
 message('running scDblFinder')
@@ -149,6 +152,7 @@ message('doublet table:')
 print(table(dbl))
 
 message('running DecontX (background = empty droplets)')
+dir.create(dirname(dx_log), showWarnings = FALSE, recursive = TRUE)
 set.seed(seed)
 res <- decontX(x = cnt, background = empty, seed = seed, logfile = dx_log)
 cont <- as.numeric(res$contamination)
