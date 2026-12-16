@@ -162,6 +162,9 @@ msi_targets_args = ""
 # academic registration at https://www.oncokb.org/api-access). A file keeps
 # the token out of engine command logs/checkpoints. Empty string disables the
 # OncoKB enrichment rule (CIViC remains the backbone).
+# When set, the rule passes --cohort-tumor-type to clinical_oncokb.py, which
+# maps it to an OncoTree code (colorectal -> COADREAD, gastric_gej -> STAD)
+# so OncoKB levels are disease-scoped rather than pan-cancer.
 clinical_kb_tag = "CIViC_01-Oct-2026"
 # cohort_tumor_type gates the curated NMPA/CSCO therapy table by indication
 # (P1): the table's tumor_scope column tags every row (gastric_gej /

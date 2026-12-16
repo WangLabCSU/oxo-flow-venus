@@ -93,7 +93,7 @@ python {config.venus_tools}/clinical_tier.py \
 # ---------------------------------------------------------------------------
 [[rules]]
 name = "clinical_oncokb"
-description = "OncoKB level/R1R2 enrichment of the SNV evidence table"
+description = "Tumor-type-scoped OncoKB enrichment of the SNV evidence table"
 input = ["{config.venus_tools}/clinical_oncokb.py", "report/clinical/{pair_id}.snv_evidence.tsv"]
 output = ["report/clinical/{pair_id}.snv_evidence.onco.tsv"]
 protected_output = ["report/clinical/{pair_id}.snv_evidence.onco.tsv"]
@@ -106,6 +106,7 @@ mkdir -p logs && \
 python {config.venus_tools}/clinical_oncokb.py \
     --snv-evidence {input[1]} \
     --token-file '{config.oncokb_token_file}' \
+    --cohort-tumor-type '{config.cohort_tumor_type}' \
     --out {output[0]} \
     2> logs/clinical_oncokb_{pair_id}.log
 """

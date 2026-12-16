@@ -33,7 +33,7 @@ tier_basis 可审计)达到准临床工具素养;但审计发现 1 处数据损�
 
 - 蛋白级键(HER2-low RC48、CLDN18.2 zolbetuximab)不做 DNA 自动映射 —— WGS 不可判定,
   走正交检测推荐(报告 + docs/20261024-gc01-03-clinical-baseline.md)。
-- OncoKB 富集列下游暂不消费(token 未注册时整链 skip,诚实 skip 规则)。
+- OncoKB 富集列下游暂不消费(新 7 列:level/treatment/mutation_effect/oncogenic/fda_level/tumor_type/data_version;规则按 `cohort_tumor_type` 映射 OncoTree 做疾病范围限定,`OncoKB` 失败静默降级为空列;token 未配置时 `clinical_oncokb_skip` 诚实 passthrough)。
 - CIViC 治疗行不带 per-evidence-item level(m5,biomarker 行有 levels 汇总暂代)。
 - interval 匹配的残留风险:同 op + ≥50% 重叠仍可能跨变体继承映射,tier_basis 可审计,
   报告 RUO 定位。

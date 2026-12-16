@@ -273,10 +273,24 @@ bulk download** — the REST API with a free academic token from
 <https://www.oncokb.org/api-access> (institutional email; Chakravarty et al.
 2017, JCO PO) is the only official channel, and OncoKB content must NOT be
 committed into any repository (redistribution restricted). Deployment mode:
-`scripts/prepare_oncokb_snapshot.sh` pulls genes/drugs/per-gene alterations
-once into `/home/data/reference/oncokb/<date>/` (md5 manifest; demo host
-`https://demo.oncokb.org/api/v1` serves a 3-gene subset for connectivity
-checks), monthly refresh; rules then read the local snapshot offline.
+`scripts/clinical_oncokb.py` queries the token-gated annotation endpoint
+`https://www.oncokb.org/api/v1/annotate/mutations/byProteinChange` live
+(missense protein-altering SNVs only; batch POST), scoped to the cohort's
+`cohort_tumor_type` via an OncoTree code (`colorectal` -> `COADREAD`,
+`gastric_gej` -> `STAD`; an explicit `--tumor-type` overrides the mapping).
+OncoKB levels are disease-specific, so the scope is recorded per row in
+`oncokb_tumor_type` and the API's `dataVersion` in `oncokb_data_version`,
+alongside `oncokb_level` / `oncokb_treatment` / `oncokb_mutation_effect` /
+`oncokb_oncogenic` / `oncokb_fda_level`. API/network failures degrade to
+empty `oncokb_*` columns with a stderr note (the CIViC layer remains the
+backbone); with `oncokb_token_file = ""` the paired `clinical_oncokb_skip`
+rule cp-passes the CIViC-only table instead. The optional
+`scripts/prepare_oncokb_snapshot.sh` helper (demo host
+`https://demo.oncokb.org/api/v1`) is NOT used by the rules — the academic
+token is not authorized for the bulk `/genes` routes (403 on www.oncokb.org,
+404 on api.oncokb.org, checked 2026-12), so offline snapshot mode cannot be
+populated with the current token; the live annotate endpoint is the
+production path.
 
 ---
 

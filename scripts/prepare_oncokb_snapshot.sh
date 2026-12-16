@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # OncoKB snapshot via the academic REST API (the only official data channel;
 # OncoKB content must NOT be committed into any repository — snapshots live
-# under the server reference dir, versioned by date, refreshed monthly).
+# under the server reference dir, versioned by date).
+# NOTE: the live-API enrichment rule (scripts/clinical_oncokb.py) does NOT
+# read a snapshot from here. As of 2026-12 the token's academic tier is not
+# authorized for the bulk routes this script uses (/genes -> 403 on
+# www.oncokb.org, 404 on api.oncokb.org; /drugs likewise), so only the demo
+# host validates. The production path is the live annotate endpoint
+# (scripts/clinical_oncokb.py, POST annotate/mutations/byProteinChange).
 #   ONCOKB_TOKEN_FILE  file containing the bearer token (required for the
 #                      production host; the demo host needs none)
 #   ONCOKB_BASE        API base (default https://api.oncokb.org/api/v1;

@@ -249,7 +249,7 @@ convention the evidence/biomarker/therapy tables are declared
 |---|---|---|---|
 | `clinical_kb_prep` ×1 | `report/clinical/kb_versions.tsv` | **A** | KB provenance consumed by the report |
 | `clinical_snv_annotate` ×pairs | `report/clinical/{pair_id}.snv_evidence.tsv` (protected); `{pair_id}.annotated.vcf.gz`(+`.tbi`), `{pair_id}.gnomad.vcf.gz` | B | gnomAD/ClinVar joins + CIViC tiering; VCFs regenerable in minutes |
-| `clinical_oncokb` / `_skip` ×pairs | `report/clinical/{pair_id}.snv_evidence.onco.tsv` | B | token-gated enrichment or byte-copy passthrough |
+| `clinical_oncokb` / `_skip` ×pairs | `report/clinical/{pair_id}.snv_evidence.onco.tsv` | B | token-gated, cohort-tumor-type-scoped OncoKB enrichment (+7 oncokb_* cols: level/treatment/mutation_effect/oncogenic/fda_level/tumor_type/data_version) or byte-copy passthrough |
 | `clinical_cnv_genes` ×pairs | `report/clinical/{pair_id}.cnv_evidence.tsv` | B | panel calls from call.cns + ecDNA cross-flag |
 | `clinical_sv_fusions_{paired,tumoronly}` ×pairs | `report/clinical/{pair_id}.sv_evidence.tsv` | B | complementary when-gates share the path |
 | `clinical_biomarkers_{paired,tumoronly}` ×pairs | `report/clinical/{pair_id}.{biomarkers,therapies}.tsv` | B/A | per-patient deliverables |
