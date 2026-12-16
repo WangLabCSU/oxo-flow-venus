@@ -68,6 +68,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `--normal-id` on `rules/annotation.oxoflow` belongs to `vcf2maf_light.py`).
 
 ### Added
+- Cross-sample contamination QC (N11, audit 20261104): new `rules/qc.oxoflow`
+  rule `wgs_verifybamid2` (`when = "wildcard.assay == 'wgs'"`) runs VerifyBamID2
+  v2.1.0 on the BQSR BAM against the 1000G phase3 100k-marker b38 SVD panel and
+  writes `qc/alignqc/{sample}.selfSM` (+ `.Ancestry`). New config keys
+  `verifybamid2_bin` / `verifybamid2_svd_prefix` (docs/refdata.md §13;
+  `scripts/verify_refdata.sh` checks binary + 4 panel files).
+  `scripts/collect_alignqc.py` parses selfSM (`FREEMIX → contamination_freemix`,
+  plus `contamination_chipmix/snp_count/read_count/avg_dp`), with the existing
+  explicit `not_assessed(no_genotype_panel_p2)` marker as fallback — annotate-
+  only, never a blank or 0. Tests: `tests/test_alignqc.py SelfSM` (3).
 - Tumor-type gate for the curated NMPA/CSCO therapy table (P1). The table
   now carries a `tumor_scope` column (`gastric_gej` / `colorectal` /
   `pan_cancer` / ...), and `clinical_interpret.py` takes `--tumor-type`

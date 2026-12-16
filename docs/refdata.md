@@ -376,6 +376,36 @@ operator-side R (README section "Reviewing candidates in pVACview").
 
 ---
 
+## 13. VerifyBamID2 + 1000G phase3 100k-marker b38 SVD panel — `verifybamid2_*`
+
+Consumed by rules/qc.oxoflow `wgs_verifybamid2` (N11 cross-sample
+contamination; FREEMIX -> `contamination_freemix` in
+`qc/alignqc/wgs_alignqc_summary.tsv`).
+
+- **Path:** `/home/data/reference/verifybamid2/VerifyBamID` (static Linux
+  x86_64 binary with bundled htslib, v2.1.0, 1,879,424 bytes, md5
+  `2b1c86735109a1a4dd201ba312dd151a`); panel prefix
+  `/home/data/reference/verifybamid2/1000g.phase3.100k.b38.vcf.gz.dat` with
+  sidecars `.bed` (2,785,762 B, 100,000 chr-prefixed markers), `.V`
+  (130,367 B), `.UD` (3,455,114 B, md5
+  `e93de9cf95d30486606e3f35b381d93c`), `.mu` (3,757,973 B).
+- **Config keys:** `verifybamid2_bin`, `verifybamid2_svd_prefix` (shipped
+  template uses `refdata/verifybamid2/...`; workdirs use the absolute paths).
+- **Origin:** github.com/Griffan/VerifyBamID release v2.1.0
+  (`bin/VerifyBamID.linux.x86_64`); panel files from the repo's `resource/`
+  directory (`1000g.phase3.100k.b38.vcf.gz.dat.{bed,V,UD,mu}`). Server
+  fetch note: `raw.githubusercontent.com` times out; the GitHub contents API
+  (`Accept: application/vnd.github.raw`) works — always verify the byte size
+  equals the API-reported size (a truncated UD download was caught this way).
+- **Contig match:** panel `.bed` contig names are chr-prefixed and match
+  `GRCh38.d1.vd1.fa` (chr1 first marker 874495).
+- **Verify:** `md5sum` the four panel files + binary; a run on one BAM emits
+  `*.selfSM` (header `#SEQ_ID RG CHIP_ID #SNPS #READS AVG_DP FREEMIX ...`)
+  and `*.Ancestry` (PC1/PC2 Intended/Contaminating). Runtime on a ~55 GB WGS
+  BAM is ~1.5 min at 4 threads; GC01-TD test FREEMIX 0.000975.
+
+---
+
 ## Adding a new host reference — checklist
 
 1. Find the canonical source (vendor bundle, consortium FTP, Zenodo DOI);

@@ -351,8 +351,10 @@ WGS_ALIGNQC_NOTE = (
     "(M: X/A<0.75 and Y/A>=0.05; F: X/A>=0.85 and Y/A<=0.02; else "
     "ambiguous) — the cohort has no recorded sex metadata, so treat it "
     "as a hypothesis to review, not a sample-sheet correction. "
-    "**Cross-sample contamination is NOT assessed** (VerifyBamID2 "
-    "freemix needs a 1000G genotype reference panel — deferred to P2)._\n"
+    "**Cross-sample contamination** (contamination_freemix) is the "
+    "VerifyBamID2 FREEMIX against the 1000G phase3 100k-marker b38 SVD "
+    "panel (FREEMIX > 0.03 flags contamination); samples without a selfSM "
+    "carry the explicit not_assessed marker rather than a blank._\n"
 )
 
 FUSION_SCREEN_NOTE = (
@@ -540,7 +542,9 @@ def main() -> int:
             only=["sample", "total_reads", "mapped_pct", "duplicate_pct",
                   "insert_size_median", "mean_depth", "coverage_10x_pct",
                   "coverage_20x_pct", "sex_x_ratio", "sex_y_ratio",
-                  "predicted_sex", "contamination_freemix"]))
+                  "predicted_sex", "contamination_freemix",
+                  "contamination_snp_count", "contamination_read_count",
+                  "contamination_avg_dp"]))
 
     if args.fusion_screen:
         parts.append("## RNA fusion screening (STAR chimeric junctions)\n")

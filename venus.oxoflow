@@ -321,6 +321,13 @@ tumor_only = "false"
 # unchanged; a no-DNA run passes --arg has_dna=false.
 has_dna = "true"
 
+# Cross-sample contamination (N11, rules/qc.oxoflow wgs_verifybamid2):
+# VerifyBamID2 static binary and the 1000G phase3 100k-marker b38 SVD panel
+# prefix (files <prefix>.bed/.V/.UD/.mu) on the reference host. See
+# docs/refdata.md §13. FREEMIX -> contamination_freemix in the alignqc table.
+verifybamid2_bin = "refdata/verifybamid2/VerifyBamID"
+verifybamid2_svd_prefix = "refdata/verifybamid2/1000g.phase3.100k.b38.vcf.gz.dat"
+
 # ---------------------------------------------------------------------------
 # Chromosome scatter values
 # ---------------------------------------------------------------------------

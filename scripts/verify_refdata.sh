@@ -160,6 +160,18 @@ if [ -d "$AAREPO" ]; then
   [ "$FAIL" -eq 0 ] && ok "aa_data_repo GRCh38/GRCh38_viral/mm10 + CNVkit ref + seed blacklist"
 fi
 
+# --- VerifyBamID2 (N11 contamination, rules/qc.oxoflow wgs_verifybamid2) ----
+VB2=$(cfg verifybamid2_bin)
+SVDP=$(cfg verifybamid2_svd_prefix)
+if [ -n "$VB2" ]; then
+  check verifybamid2_bin x "$VB2"
+fi
+if [ -n "$SVDP" ]; then
+  for sfx in bed V UD mu; do
+    check "verifybamid2_svd.$sfx" f "$SVDP.$sfx"
+  done
+fi
+
 # --- pipeline helpers -------------------------------------------------------
 VT=$(cfg venus_tools)
 [ -d "$VT" ] && ok "venus_tools dir: $VT" || note "venus_tools relative: $VT (resolve from the run cwd)"

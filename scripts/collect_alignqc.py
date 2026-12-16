@@ -18,11 +18,12 @@ or ~= 0.5 (M); Y/A ~= 0 (F) or >= 0.05 (M, mappability-reduced). This is a
 screening call on COVERAGE ONLY — the cohort has no recorded sex metadata, so
 every row is a hypothesis to review, not a sample-sheet correction.
 
-Cross-sample contamination (N11): NOT ASSESSED. VerifyBamID2/freemix needs a
-1000G genotype reference panel (SVDP bundle, GBs) and meaningful freemix needs
-cohort density; deferring to P2 (see docs/20261104-qc-bundle.md). The
-contamination column is an explicit not_assessed marker so downstream tables
-never silently present a blank as a measurement.
+Cross-sample contamination (N11): assessed by VerifyBamID2 (rules/qc.oxoflow
+wgs_verifybamid2) against the 1000G phase3 100k-marker b38 SVD panel. The
+selfSM FREEMIX value is reported in contamination_freemix; when a sample has
+no selfSM input (rule not run / failed) the column carries the explicit
+not_assessed marker so downstream tables never silently present a blank as a
+measurement. Routing is by SUFFIX, so *.verifybamid2.selfSM is optional.
 """
 from __future__ import annotations
 
@@ -39,16 +40,18 @@ SEX_MALE_Y_MIN = 0.05      # M: Y/A above noise (cross-mapping background)
 SEX_FEMALE_X_MIN = 0.85    # F: X/A at/near diploid expectation
 SEX_FEMALE_Y_MAX = 0.02    # F: Y/A at cross-mapping background level
 
-CONTAMINATION_MARK = "not_assessed(no_genotype_panel_p2)"
+CONTAMINATION_MARK = "not_assessed(no_selfSM)"
 
 COLUMNS = ["sample", "total_reads", "mapped_pct", "duplicate_pct",
            "insert_size_median", "insert_size_average", "insert_size_stdev",
            "gc_pct", "mean_depth", "coverage_10x_pct", "coverage_20x_pct",
            "sex_x_ratio", "sex_y_ratio", "predicted_sex",
-           "contamination_freemix"]
+           "contamination_freemix", "contamination_chipmix",
+           "contamination_snp_count", "contamination_read_count",
+           "contamination_avg_dp"]
 
 SUFFIXES = [".mosdepth.thresholds.bed.gz", ".mosdepth.thresholds.bed",
-            ".mosdepth.summary.txt", ".flagstat", ".stats"]
+            ".mosdepth.summary.txt", ".flagstat", ".stats", ".selfSM"]
 
 
 def route(path: str) -> str:
@@ -107,13 +110,18 @@ def parse_flagstat(path: str) -> dict[str, str]:
 def parse_stats(path: str) -> dict[str, str]:
     sn = {}
     gc_num = gc_den = 0.0
+    is_hist = []  # (insert_size, pairs_total) from the IS histogram
     with open(path) as fh:
         for line in fh:
             if line.startswith("SN\t"):
                 f = line.rstrip("\n").split("\t")
                 if len(f) >= 3:
                     sn[f[1].rstrip(":")] = f[2]
-            elif line.startswith("GC\t"):
+            elif line.startswith("IS\t"):
+                f = line.rstrip("\n").split("\t")
+                if len(f) >= 3:
+                    is_hist.append((int(f[1]), int(f[2])))
+            elif line.startswith(("GC\t", "GCF\t", "GCL\t")):
                 f = line.rstrip("\n").split("\t")
                 if len(f) >= 3:
                     gc = float(f[1])
@@ -121,11 +129,25 @@ def parse_stats(path: str) -> dict[str, str]:
                     gc_num += gc * n
                     gc_den += n
     out = {}
-    med = sn.get("insert size: median")
-    avg = sn.get("insert size: average")
-    std = sn.get("insert size: standard deviation")
-    if med:
-        out["insert_size_median"] = med
+    # samtools stats emits no median SN line; derive it from the IS histogram
+    # (pairs-total column, same weighting that reproduces SN average).
+    total = sum(n for _, n in is_hist)
+    if total:
+        half = total / 2.0
+        cum = 0
+        med = None
+        for size, n in sorted(is_hist):
+            cum += n
+            if cum >= half:
+                med = size
+                break
+        if med is not None:
+            out["insert_size_median"] = str(med)
+    # Real samtools SN keys: "insert size average", "insert size standard
+    # deviation" (colon is only after the value side; rstripped key has none).
+    avg = sn.get("insert size average") or sn.get("insert size: average")
+    std = (sn.get("insert size standard deviation")
+           or sn.get("insert size: standard deviation"))
     if avg:
         out["insert_size_average"] = avg
     if std:
@@ -196,6 +218,42 @@ def parse_thresholds(path: str) -> dict[str, str]:
     return out
 
 
+def parse_selfsm(path: str) -> dict[str, str]:
+    """VerifyBamID2 *.selfSM: header line starts with '#'; columns are
+    whitespace-separated. Values of '.' are missing and left blank.
+    Maps FREEMIX -> contamination_freemix, CHIPMIX -> contamination_chipmix,
+    #SNPS -> contamination_snp_count, #READS -> contamination_read_count,
+    AVG_DP -> contamination_avg_dp."""
+    header = None
+    fields = None
+    with open(path) as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            if header is None:
+                if line.startswith("#SEQ_ID"):
+                    header = line.lstrip("#").split()
+                continue
+            if line.startswith("#"):
+                continue
+            fields = line.split()
+            break
+    if header is None or fields is None:
+        return {}
+    row = dict(zip(header, fields))
+    out = {}
+    for src, dst in (("FREEMIX", "contamination_freemix"),
+                     ("CHIPMIX", "contamination_chipmix"),
+                     ("#SNPS", "contamination_snp_count"),
+                     ("#READS", "contamination_read_count"),
+                     ("AVG_DP", "contamination_avg_dp")):
+        val = row.get(src, "")
+        if val not in ("", ".", "NA", "nan"):
+            out[dst] = val
+    return out
+
+
 def call_sex(x_ratio, y_ratio):
     """Returns (predicted_sex, x_ratio_str, y_ratio_str); screening-level."""
     if x_ratio is None:
@@ -238,6 +296,8 @@ def main() -> int:
             summaries[sample] = parse_mosdepth_summary(path)
         elif kind.startswith(".mosdepth.thresholds"):
             rec.update(parse_thresholds(path))
+        elif kind == ".selfSM":
+            rec.update(parse_selfsm(path))
 
     # depth + sex after all summaries are in
     for sample, rec in samples.items():
@@ -275,8 +335,12 @@ def main() -> int:
     for s, lst in sexes.items():
         print(f"[collect_alignqc] predicted_sex={s or 'n/a'}: "
               f"{len(lst)} samples", file=sys.stderr)
-    print("[collect_alignqc] contamination: " + CONTAMINATION_MARK +
-          " (VerifyBamID2 needs a 1000G SVDP genotype panel — P2)",
+    assessed = sum(1 for r in ordered
+                   if r.get("contamination_freemix", CONTAMINATION_MARK)
+                   != CONTAMINATION_MARK)
+    print("[collect_alignqc] contamination (VerifyBamID2 FREEMIX): "
+          f"{assessed}/{len(ordered)} samples assessed; others carry the "
+          "not_assessed marker",
           file=sys.stderr)
     print(f"[collect_alignqc] {len(ordered)} samples -> {args.output}",
           file=sys.stderr)

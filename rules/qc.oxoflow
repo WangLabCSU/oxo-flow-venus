@@ -225,6 +225,44 @@ mv {sample}.regions.bed.gz {sample}.mosdepth.regions.bed.gz && \
 cd ../..
 """
 
+# Cross-sample contamination (N11): VerifyBamID2 against the 1000G phase3
+# 100k-marker GRCh38 SVD panel. FREEMIX is the estimated contamination
+# fraction; .Ancestry carries the PC1/PC2 of intended vs contaminating
+# samples. Output prefix qc/alignqc/{sample} -> {sample}.selfSM + .Ancestry.
+# Static Linux binary + bundled htslib (see docs/refdata.md §13); no extra
+# pixi package needed.
+[[rules]]
+name = "wgs_verifybamid2"
+description = "VerifyBamID2 contamination estimate (FREEMIX) on the BQSR BAM"
+when = "wildcard.assay == 'wgs'"
+input = [
+    "bqsr/{sample}/{sample}.bqsr.bam",
+    "bqsr/{sample}/{sample}.bqsr.bai",
+    "{config.genome_fa}",
+]
+output = [
+    "qc/alignqc/{sample}.selfSM",
+    "qc/alignqc/{sample}.Ancestry",
+]
+protected_output = [
+    "qc/alignqc/{sample}.selfSM",
+    "qc/alignqc/{sample}.Ancestry",
+]
+log = "logs/wgs_verifybamid2/{sample}.log"
+threads = 4
+memory = "8G"
+environment = { pixi = "envs/qc/pixi.toml" }
+shell = """
+mkdir -p qc/alignqc logs/wgs_verifybamid2 && \
+{config.verifybamid2_bin} \
+    --BamFile {input[0]} \
+    --Reference {input[2]} \
+    --SVDPrefix {config.verifybamid2_svd_prefix} \
+    --Output qc/alignqc/{sample} \
+    --NumThread {threads} \
+    2> {log}
+"""
+
 # Collector: one row per DNA sample -> mapping rate / duplicate rate / insert
 # size / GC / depth / >=10x,20x fractions / sex-check (N11) / contamination
 # disclosure.
@@ -247,6 +285,7 @@ expand_inputs = [
     { pattern = "qc/alignqc/{sample}.stats", variables = { sample = "config.samples_DNA" } },
     { pattern = "qc/alignqc/{sample}.mosdepth.summary.txt", variables = { sample = "config.samples_DNA" } },
     { pattern = "qc/alignqc/{sample}.mosdepth.thresholds.bed.gz", variables = { sample = "config.samples_DNA" } },
+    { pattern = "qc/alignqc/{sample}.selfSM", variables = { sample = "config.samples_DNA" } },
 ]
 when = "config.has_dna == 'true' && len(config.samples_DNA) > 0"
 output = ["qc/alignqc/wgs_alignqc_summary.tsv"]
@@ -281,7 +320,7 @@ environment = { pixi = "envs/report/pixi.toml" }
 when = "config.has_dna == 'false'"
 shell = """
 mkdir -p qc/alignqc logs && \
-printf 'sample\ttotal_reads\tmapped_pct\tduplicate_pct\tinsert_size_median\tinsert_size_average\tinsert_size_stdev\tgc_pct\tmean_depth\tcoverage_10x_pct\tcoverage_20x_pct\tsex_x_ratio\tsex_y_ratio\tpredicted_sex\tcontamination_freemix\n' \
+printf 'sample\ttotal_reads\tmapped_pct\tduplicate_pct\tinsert_size_median\tinsert_size_average\tinsert_size_stdev\tgc_pct\tmean_depth\tcoverage_10x_pct\tcoverage_20x_pct\tsex_x_ratio\tsex_y_ratio\tpredicted_sex\tcontamination_freemix\tcontamination_chipmix\tcontamination_snp_count\tcontamination_read_count\tcontamination_avg_dp\n' \
     > qc/alignqc/wgs_alignqc_summary.tsv && \
 printf '[wgs_alignqc_summary_nodna] no-DNA cohort: header-only table\n' \
     > logs/wgs_alignqc_summary.log
