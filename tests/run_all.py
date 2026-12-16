@@ -22,6 +22,8 @@ REPO = HERE.parent
 # needs no entry here and runs its stdlib-only tests everywhere.
 OPTIONAL_DEPS = {
     "test_clinical_interpret.py": ["pandas"],
+    "test_clinical_cnv.py": ["pandas"],
+    "test_clinical_sv.py": ["pandas", "pysam"],
     "test_clinical_tier.py": ["pandas", "pysam"],
     # The subprocess test drives scripts/clinical_tier.py, which imports pandas
     # and pysam; without them the child exits ModuleNotFoundError.
