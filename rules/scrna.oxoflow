@@ -144,7 +144,8 @@ python {config.venus_tools}/scrna_qc_cluster.py \
 # protected dnbc4tools count matrices: filter_matrix (called cells) and
 # raw_matrix (all barcodes); raw-minus-filter barcodes are the empty-droplet
 # background for DecontX. Emits a per-sample summary (doublet_pct, DecontX
-# contamination quantiles, ambient identifiability cosines) and a per-cell
+# contamination quantiles, ambient identifiability cosines + cluster.csv
+# coverage counts n_cluster_matched/n_cluster_unmatched) and a per-cell
 # table. NOTE: filter_matrix/ is protected but not a declared output of
 # scrna_count, so these input paths are resolved as pre-existing files.
 [[rules]]

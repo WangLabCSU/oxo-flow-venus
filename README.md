@@ -144,14 +144,19 @@ them from the protected count matrices: scDblFinder on the called cells
 (`filter_matrix/`) and DecontX with the empty-droplet background
 (`raw_matrix/` minus `filter_matrix/`). It writes
 `scrna/qc/{sample}.doublet_ambient.tsv` (doublet rate, DecontX contamination
-quantiles, ambient identifiability cosines) and a per-cell table.
+quantiles, ambient identifiability cosines, cluster.csv coverage counts) and a
+per-cell table.
 `report/scrna_metrics.tsv` then carries `doublet_pct`, `ambient_pct`
 (100 × DecontX median contamination, with `ambient_pct_method`) and
-`ambient_identifiable` (cosine(ambient, cell profile) < 0.90: a homogeneous
-sample makes the ambient component weakly identifiable, so read `ambient_pct`
-together with its cosine covariates). Samples that lack a QC summary keep the
-explicit `not_assessed(tool_lacks)` markers (never blanks or zeros — report
-consumers can tell "never measured" from "measured 0").
+`ambient_identifiable` (cosine(ambient profile, mean-cell profile) < 0.90: a
+homogeneous sample makes the ambient component weakly identifiable, so read
+`ambient_pct` together with its cosine covariates; a missing/non-finite cosine
+is `not_assessed(no_cosine)`). Cluster cosines are computed only on cells that
+also appear in `analysis/cluster.csv`; the summary records
+`n_cluster_matched` / `n_cluster_unmatched` so the covered fraction is
+visible. Samples that lack a QC summary keep the explicit
+`not_assessed(tool_lacks)` / `not_assessed(no_cosine)` markers (never blanks or
+zeros — report consumers can tell "never measured" from "measured 0").
 
 ## Repository layout
 

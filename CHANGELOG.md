@@ -15,14 +15,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   background (`raw_matrix/` minus `filter_matrix/`, non-zero barcodes),
   emitting `scrna/qc/{sample}.doublet_ambient.tsv` (summary) and
   `...cells.tsv` (per-cell). The summary also carries identifiability
-  covariates: cosine(ambient, mean-cell) and per-cluster cosines;
+  covariates: cosine(ambient, mean-cell) and per-cluster cosines, plus
+  `n_cluster_matched` / `n_cluster_unmatched` (cluster cosines use only cells
+  present in `analysis/cluster.csv`; coverage is reported, never silent).
   `scrna_metrics.py` promotes `doublet_pct`, `ambient_pct`
   (= 100 × DecontX median contamination, with `ambient_pct_method`),
-  `ambient_identifiable` (cosine < 0.90) and 14 QC covariates into
+  `ambient_identifiable` (cosine < 0.90; `not_assessed(no_cosine)` when the
+  cosine is missing/non-finite) and 16 QC covariates into
   `report/scrna_metrics.tsv`; downstream `cohort_tables` / clinical report
   pick them up automatically. Samples without a QC summary keep the explicit
-  `not_assessed(tool_lacks)` markers. `scrna_metrics_cohort` now routes its
-  inputs by basename (`--inputs`).
+  `not_assessed(tool_lacks)` / `not_assessed(no_cosine)` markers (all four
+  N13 columns). NA/NaN QC values are treated as missing, never promoted.
+  `scrna_qc_doublet.R` enforces a strict 11-arg contract, rejects empty /
+  zero-count inputs with a clear error (no NaN summaries), drops the
+  last-column cluster fallback (dnbc4tools' last column is "Predicted cell
+  type"), and asserts filter barcodes ⊆ raw barcodes. `scrna_metrics_cohort`
+  now routes its inputs by basename (`--inputs`); unknown basenames are
+  skipped with a warning instead of aborting the cohort table.
 
 ### Changed
 - **Fleet-conformance: path defaults are now relative placeholders.** Every

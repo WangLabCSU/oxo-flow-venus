@@ -33,26 +33,33 @@ DNBC4_XLS = (
     "Sample\tEstimated number of cell\tDoublet rate\tAmbient rate\n"
     "Pt01\t7390\t1.2%\t0.8%\n")
 
-# N13 QC summary (scrna_qc_doublet.R output), GC01 measured values
-QC_GC01 = (
+# Synthetic N13 QC summary rows shaped like scrna_qc_doublet.R output.
+# Fixtures, NOT measurements. Real cohort values live in the run dirs'
+# scrna/qc/*.doublet_ambient.tsv.
+QC_HIGH = (
     "sample\tn_cells\tn_singlet\tn_doublet\tdoublet_pct\t"
     "decontx_contamination_median\tdecontx_contamination_mean\t"
     "decontx_contamination_q25\tdecontx_contamination_q75\t"
     "n_empty_barcodes\tn_empty_nonzero\tn_clusters\t"
+    "n_cluster_matched\tn_cluster_unmatched\t"
     "ambient_cell_cosine\tambient_cluster_cosine_median\t"
     "ambient_cluster_cosine_min\tseed\n"
     "GC01\t8837\t8037\t800\t9.0528\t0.7367\t0.6800\t0.4963\t0.9200\t"
-    "2316064\t2284594\t9\t0.9546\t0.9400\t0.5291\t20261216\n")
+    "2316064\t2284594\t9\t7980\t857\t0.9546\t0.9400\t0.5291\t20261216\n")
 
 QC_IDENT = (
     "sample\tn_cells\tn_singlet\tn_doublet\tdoublet_pct\t"
     "decontx_contamination_median\tdecontx_contamination_mean\t"
     "decontx_contamination_q25\tdecontx_contamination_q75\t"
     "n_empty_barcodes\tn_empty_nonzero\tn_clusters\t"
+    "n_cluster_matched\tn_cluster_unmatched\t"
     "ambient_cell_cosine\tambient_cluster_cosine_median\t"
     "ambient_cluster_cosine_min\tseed\n"
     "Pt01\t7390\t6845\t545\t7.3748\t0.195\t0.293\t0.131\t0.358\t"
-    "2285876\t2285876\t14\t0.6514\t0.7588\t0.6514\t20261216\n")
+    "2285876\t2285876\t14\t6667\t723\t0.6514\t0.7588\t0.6514\t20261216\n")
+
+# Edge case: cosine not finite (NaN) in the QC summary
+QC_NAN_COS = QC_HIGH.replace("0.9546", "NaN")
 
 
 def run_cli(metrics_payload, out):
@@ -123,7 +130,7 @@ class QCIngestion(unittest.TestCase):
             out = os.path.join(d, "out.tsv")
             rows, stderr = run_inputs({
                 "count/GC01/outs/metrics_summary.xls": DNBC3_XLS.replace("Pt01", "GC01"),
-                "qc/GC01.doublet_ambient.tsv": QC_GC01,
+                "qc/GC01.doublet_ambient.tsv": QC_HIGH,
             }, out)
         r = rows["GC01"]
         self.assertEqual(r["doublet_pct"], "9.0528")
@@ -154,12 +161,92 @@ class QCIngestion(unittest.TestCase):
             rows, stderr = run_inputs({
                 "count/GC01/outs/metrics_summary.xls": DNBC3_XLS.replace("Pt01", "GC01"),
                 "count/GC02/outs/metrics_summary.xls": DNBC3_XLS.replace("Pt01", "GC02"),
-                "qc/GC01.doublet_ambient.tsv": QC_GC01,
+                "qc/GC01.doublet_ambient.tsv": QC_HIGH,
             }, out)
         self.assertEqual(rows["GC01"]["doublet_pct"], "9.0528")
         self.assertEqual(rows["GC02"]["doublet_pct"], "not_assessed(tool_lacks)")
         self.assertEqual(rows["GC02"]["ambient_pct"], "not_assessed(tool_lacks)")
         self.assertIn("1/2 samples", stderr)
+
+
+class N13EdgeCases(unittest.TestCase):
+    def test_nan_cosine_is_not_assessed(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "out.tsv")
+            rows, _ = run_inputs({
+                "count/GC01/outs/metrics_summary.xls": DNBC3_XLS.replace("Pt01", "GC01"),
+                "qc/GC01.doublet_ambient.tsv": QC_NAN_COS,
+            }, out)
+        self.assertEqual(rows["GC01"]["ambient_identifiable"],
+                         "not_assessed(no_cosine)")
+
+    def test_missing_qc_defaults_cover_method_and_identifiable(self):
+        with tempfile.TemporaryDirectory() as d:
+            rows, _ = run_cli(DNBC3_XLS, os.path.join(d, "out.tsv"))
+        r = rows[0]
+        self.assertEqual(r["ambient_pct_method"], "not_assessed(tool_lacks)")
+        self.assertEqual(r["ambient_identifiable"], "not_assessed(no_cosine)")
+
+    def test_na_covariates_not_promoted(self):
+        qc = QC_HIGH.replace("0.9400", "NA").replace("857", "NA")
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "out.tsv")
+            rows, _ = run_inputs({
+                "count/GC01/outs/metrics_summary.xls": DNBC3_XLS.replace("Pt01", "GC01"),
+                "qc/GC01.doublet_ambient.tsv": qc,
+            }, out)
+        r = rows["GC01"]
+        self.assertNotIn("NA", (r.get("ambient_cluster_cosine_median") or "").split())
+        self.assertNotIn("NA", r.values())
+        self.assertEqual(r.get("n_cluster_unmatched", ""), "")
+
+    def test_cluster_coverage_columns_promoted(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "out.tsv")
+            rows, _ = run_inputs({
+                "count/GC01/outs/metrics_summary.xls": DNBC3_XLS.replace("Pt01", "GC01"),
+                "qc/GC01.doublet_ambient.tsv": QC_HIGH,
+            }, out)
+        r = rows["GC01"]
+        self.assertEqual(r["n_cluster_matched"], "7980")
+        self.assertEqual(r["n_cluster_unmatched"], "857")
+
+    def test_metrics_without_samples_fails_cleanly(self):
+        with tempfile.TemporaryDirectory() as d:
+            m = os.path.join(d, "metrics_summary.xls")
+            with open(m, "w") as fh:
+                fh.write(DNBC3_XLS)
+            proc = subprocess.run(
+                [sys.executable, os.path.join(REPO, "scripts", "scrna_metrics.py"),
+                 "--metrics", m, "--output", os.path.join(d, "out.tsv")],
+                capture_output=True, text=True)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("--samples", proc.stderr)
+
+    def test_unknown_input_basename_skipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "out.tsv")
+            files = {
+                "count/GC01/outs/metrics_summary.xls": DNBC3_XLS.replace("Pt01", "GC01"),
+                "qc/GC01.doublet_ambient.tsv": QC_HIGH,
+                "qc/README.txt": "extra",
+            }
+            paths = []
+            for rel, content in files.items():
+                p = os.path.join(d, rel)
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, "w") as fh:
+                    fh.write(content)
+                paths.append(p)
+            proc = subprocess.run(
+                [sys.executable, os.path.join(REPO, "scripts", "scrna_metrics.py"),
+                 "--inputs", *paths, "--output", out],
+                capture_output=True, text=True)
+            with open(out) as fh:
+                rows = {r["sample"]: r for r in csv.DictReader(fh, delimiter="\t")}
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("skipping unrecognized", proc.stderr)
+            self.assertEqual(rows["GC01"]["doublet_pct"], "9.0528")
 
 
 if __name__ == "__main__":

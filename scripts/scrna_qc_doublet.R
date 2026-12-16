@@ -9,6 +9,11 @@
 # collinear with the cell profile (homogeneous sample), so the DecontX median
 # is not identifiable and should be read as a relative/upper-bound indicator.
 #
+# Edge-case contract: an unusable input (no called cells, no non-zero empty
+# droplets, zero total counts) is a data error, not a NaN result — the script
+# stops with a clear message so the rule fails loudly instead of writing a
+# summary with NaN cosines / a crashing per-cluster loop.
+#
 # Positional args:
 #   1 filter matrix.mtx.gz   2 filter features.tsv.gz   3 filter barcodes.tsv.gz
 #   4 raw matrix.mtx.gz      5 raw features.tsv.gz      6 raw barcodes.tsv.gz
@@ -21,7 +26,9 @@ suppressPackageStartupMessages({
   library(celda)
 })
 args <- commandArgs(trailingOnly = TRUE)
-stopifnot(length(args) >= 11)
+if (length(args) != 11) {
+  stop('expected 11 positional args, got ', length(args))
+}
 f_mtx <- args[1]; f_feat <- args[2]; f_bc <- args[3]
 r_mtx <- args[4]; r_feat <- args[5]; r_bc <- args[6]
 cl_path <- args[7]
@@ -34,7 +41,7 @@ read_mex <- function(mtx, feat, bc) {
   b <- readLines(gzfile(bc))
   ft <- read.delim(gzfile(feat), header = FALSE)
   stopifnot(nrow(ft) == nrow(m), length(b) == ncol(m))
-  stopifnot(!anyDuplicated(ft[[1]]))
+  stopifnot(!anyDuplicated(ft[[1]]), !anyDuplicated(b))
   rownames(m) <- ft[[1]]
   colnames(m) <- b
   m
@@ -46,41 +53,78 @@ cnt <- read_mex(f_mtx, f_feat, f_bc)
 message('reading raw_matrix')
 raw <- read_mex(r_mtx, r_feat, r_bc)
 stopifnot(identical(rownames(cnt), rownames(raw)))
+stopifnot(ncol(cnt) > 0)
+stopifnot(all(colnames(cnt) %in% colnames(raw)))
 
 empty_bc <- setdiff(colnames(raw), colnames(cnt))
 empty <- raw[, empty_bc, drop = FALSE]
-empty <- empty[, colSums(empty) > 0, drop = FALSE]
+if (nrow(empty) > 0 && ncol(empty) > 0) {
+  empty <- empty[, colSums(empty) > 0, drop = FALSE]
+}
 message('filter cells: ', ncol(cnt), ' raw barcodes: ', ncol(raw),
         ' empty barcodes: ', length(empty_bc),
         ' non-empty: ', ncol(empty))
+if (ncol(empty) == 0) {
+  stop('no non-zero empty-droplet barcodes: ambient profile undefined; ',
+       'cannot run DecontX with an empty background')
+}
 
 amb <- rowSums(empty)
+stopifnot(sum(amb) > 0)
 amb_p <- amb / sum(amb)
 cell_tot <- rowSums(cnt)
+stopifnot(sum(cell_tot) > 0)
 cell_p <- cell_tot / sum(cell_tot)
-cos_cell <- sum(amb_p * cell_p) / sqrt(sum(amb_p^2) * sum(cell_p^2))
+denom <- sqrt(sum(amb_p^2) * sum(cell_p^2))
+cos_cell <- if (denom > 0) sum(amb_p * cell_p) / denom else NA_real_
 message('cosine(ambient, mean-cell): ', signif(cos_cell, 4))
 
 cos_med <- NA_real_
 cos_min <- NA_real_
 n_clusters <- 0L
+n_cluster_unmatched <- 0L
+n_cluster_matched <- 0L
 if (file.exists(cl_path)) {
   cl <- read.csv(cl_path, check.names = FALSE)
   bcs <- colnames(cnt)
   idx <- match(bcs, cl[[1]])
   keep <- !is.na(idx)
+  n_cluster_matched <- sum(keep)
+  n_cluster_unmatched <- sum(!keep)
+  message('cluster.csv rows: ', nrow(cl), ' matched to filter cells: ',
+          n_cluster_matched, ' unmatched: ', n_cluster_unmatched)
+  if (n_cluster_matched == 0) {
+    stop('cluster.csv matches none of the ', length(bcs), ' filter barcodes')
+  }
+  if (anyDuplicated(cl[[1]])) {
+    stop('cluster.csv has duplicated barcode ids in column 1')
+  }
+  # Only standard cluster column names are accepted; never fall back to an
+  # arbitrary last column (dnbc4tools' last column is 'Predicted cell type').
   cname <- names(cl)[tolower(names(cl)) %in%
     c('cluster', 'louvain', 'leiden', 'seurat_clusters')]
-  ccol <- if (length(cname) > 0) cname[1] else names(cl)[ncol(cl)]
+  if (length(cname) == 0) {
+    stop('cluster.csv has no recognized cluster column (cluster/louvain/',
+         'leiden/seurat_clusters); columns: ', paste(names(cl), collapse = ', '))
+  }
+  if (length(cname) > 1) {
+    message('multiple cluster-like columns; using ', cname[1],
+            ' (candidates: ', paste(cname, collapse = ', '), ')')
+  }
+  ccol <- cname[1]
   clu <- as.character(cl[[ccol]][idx[keep]])
   cntk <- cnt[, keep, drop = FALSE]
-  u <- unique(clu)
+  u <- sort(unique(clu))
   cs <- numeric(length(u))
   for (i in seq_along(u)) {
     s <- rowSums(cntk[, clu == u[i], drop = FALSE])
+    if (sum(s) <= 0) {
+      cs[i] <- NA_real_
+      next
+    }
     p <- s / sum(s)
     d <- sqrt(sum(p^2) * sum(amb_p^2))
-    cs[i] <- if (d > 0) sum(p * amb_p) / d else NA_real_
+    cs[i] <- if (is.finite(d) && d > 0) sum(p * amb_p) / d else NA_real_
   }
   cs <- cs[is.finite(cs)]
   n_clusters <- length(cs)
@@ -90,6 +134,9 @@ if (file.exists(cl_path)) {
   }
   message('cluster ambient cosine: median=', signif(cos_med, 4),
           ' min=', signif(cos_min, 4))
+} else {
+  message('WARNING: cluster.csv not found: ', cl_path,
+          ' (cluster cosines left NA)')
 }
 
 message('running scDblFinder')
@@ -109,6 +156,7 @@ message('contamination summary:')
 print(summary(cont))
 
 dir.create(dirname(cells_out), showWarnings = FALSE, recursive = TRUE)
+dir.create(dirname(summary_out), showWarnings = FALSE, recursive = TRUE)
 df <- data.frame(
   barcode = colnames(cnt),
   scdblfinder_class = dbl,
@@ -133,6 +181,8 @@ summ <- data.frame(
   n_empty_barcodes = length(empty_bc),
   n_empty_nonzero = ncol(empty),
   n_clusters = n_clusters,
+  n_cluster_matched = n_cluster_matched,
+  n_cluster_unmatched = n_cluster_unmatched,
   ambient_cell_cosine = cos_cell,
   ambient_cluster_cosine_median = cos_med,
   ambient_cluster_cosine_min = cos_min,
