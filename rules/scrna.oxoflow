@@ -140,6 +140,50 @@ python {config.venus_tools}/scrna_qc_cluster.py \
     2> logs/scrna_qc_cluster_{sample}.log
 """
 
+# N13 doublet + ambient-RNA QC (scDblFinder + DecontX). Consumes the
+# protected dnbc4tools count matrices: filter_matrix (called cells) and
+# raw_matrix (all barcodes); raw-minus-filter barcodes are the empty-droplet
+# background for DecontX. Emits a per-sample summary (doublet_pct, DecontX
+# contamination quantiles, ambient identifiability cosines) and a per-cell
+# table. NOTE: filter_matrix/ is protected but not a declared output of
+# scrna_count, so these input paths are resolved as pre-existing files.
+[[rules]]
+name = "scrna_qc_doublet"
+description = "Doublet calling (scDblFinder) and ambient-RNA estimation (DecontX) per sample"
+when = "wildcard.assay == 'scrna'"
+input = [
+    "scrna/count/{sample}/outs/filter_matrix/matrix.mtx.gz",
+    "scrna/count/{sample}/outs/filter_matrix/features.tsv.gz",
+    "scrna/count/{sample}/outs/filter_matrix/barcodes.tsv.gz",
+    "scrna/count/{sample}/outs/raw_matrix/matrix.mtx.gz",
+    "scrna/count/{sample}/outs/raw_matrix/features.tsv.gz",
+    "scrna/count/{sample}/outs/raw_matrix/barcodes.tsv.gz",
+    "scrna/count/{sample}/outs/analysis/cluster.csv",
+]
+output = [
+    "scrna/qc/{sample}.doublet_ambient.tsv",
+    "scrna/qc/{sample}.doublet_ambient.cells.tsv",
+]
+protected_output = [
+    "scrna/qc/{sample}.doublet_ambient.tsv",
+    "scrna/qc/{sample}.doublet_ambient.cells.tsv",
+]
+log = "logs/scrna_qc_doublet/{sample}.log"
+threads = 4
+memory = "32G"
+environment = { pixi = "envs/scrna_qc/pixi.toml" }
+shell = """
+mkdir -p scrna/qc logs/scrna_qc_doublet && \
+Rscript {config.venus_tools}/scrna_qc_doublet.R \
+    {input[0]} {input[1]} {input[2]} \
+    {input[3]} {input[4]} {input[5]} \
+    {input[6]} \
+    {output[1]} {output[0]} \
+    logs/scrna_qc_doublet/{sample}.decontX.log \
+    {sample} \
+    2> {log}
+"""
+
 # Cohort-level single-cell summary table.
 [[rules]]
 name = "scrna_integrate"

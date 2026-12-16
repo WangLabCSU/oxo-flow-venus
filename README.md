@@ -136,15 +136,22 @@ junctions vs gDNA breakpoints see different evidence classes), it does not
 replace it. Full reconstruction (STAR-Fusion) needs its own CTAT genome lib
 index (~tens of GB) — P2.
 
-## scRNA ambient/doublet: not assessed
+## scRNA doublet/ambient QC
 
-dnbc4tools 3.0 does not report ambient-RNA or doublet metrics, so
-`report/scrna_metrics.tsv` carries explicit `not_assessed(tool_lacks)`
-markers in the `ambient_pct` / `doublet_pct` columns (never blanks or zeros —
-report consumers can tell "never measured" from "measured 0"). The protected
-per-sample `raw_matrix/` trios are kept precisely so that a P2 pass with
-scDblFinder/DecontX (scanpy ecosystem) can compute both without re-running
-the dnbc4tools count.
+dnbc4tools 3.0 does not report ambient-RNA or doublet metrics, so the
+`scrna_qc_doublet` rule (`rules/scrna.oxoflow`, env `envs/scrna_qc`) computes
+them from the protected count matrices: scDblFinder on the called cells
+(`filter_matrix/`) and DecontX with the empty-droplet background
+(`raw_matrix/` minus `filter_matrix/`). It writes
+`scrna/qc/{sample}.doublet_ambient.tsv` (doublet rate, DecontX contamination
+quantiles, ambient identifiability cosines) and a per-cell table.
+`report/scrna_metrics.tsv` then carries `doublet_pct`, `ambient_pct`
+(100 × DecontX median contamination, with `ambient_pct_method`) and
+`ambient_identifiable` (cosine(ambient, cell profile) < 0.90: a homogeneous
+sample makes the ambient component weakly identifiable, so read `ambient_pct`
+together with its cosine covariates). Samples that lack a QC summary keep the
+explicit `not_assessed(tool_lacks)` markers (never blanks or zeros — report
+consumers can tell "never measured" from "measured 0").
 
 ## Repository layout
 

@@ -69,12 +69,17 @@ python {config.venus_tools}/tmb_from_maf.py \
     2> logs/tmb_{pair_id}.log
 """
 
-# Cohort single-cell metrics table from dnbc4tools metrics_summary.xls files.
+# Cohort single-cell metrics table from dnbc4tools metrics_summary.xls files
+# plus N13 doublet/ambient QC summaries (rules/scrna.oxoflow scrna_qc_doublet).
+# scrna_metrics.py routes {input} by basename: metrics_summary.xls -> per-sample
+# metrics; {sample}.doublet_ambient.tsv -> scDblFinder doublet_pct, DecontX
+# ambient_pct + identifiability covariates.
 [[rules]]
 name = "scrna_metrics_cohort"
 description = "Collect per-sample single-cell metrics into cohort table"
 expand_inputs = [
     { pattern = "scrna/count/{sample}/outs/metrics_summary.xls", variables = { sample = "config.samples_scRNA" } },
+    { pattern = "scrna/qc/{sample}.doublet_ambient.tsv", variables = { sample = "config.samples_scRNA" } },
 ]
 output = ["report/scrna_metrics.tsv"]
 # Keep: report module outputs are the clinical deliverables.
@@ -86,8 +91,7 @@ when = "len(config.samples_scRNA) > 0"
 shell = """
 mkdir -p report logs && \
 python {config.venus_tools}/scrna_metrics.py \
-    --metrics {input} \
-    --samples {config.samples_scRNA} \
+    --inputs {input} \
     --output {output[0]} \
     2> logs/scrna_metrics.log
 """

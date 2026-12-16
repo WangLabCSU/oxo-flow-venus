@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+- **N13 scRNA doublet + ambient-RNA QC is now measured, not disclosed**
+  (`scrna_qc_doublet` rule in `rules/scrna.oxoflow`, env `envs/scrna_qc`,
+  script `scripts/scrna_qc_doublet.R`). Per sample it runs scDblFinder on the
+  called cells (`filter_matrix/`) and DecontX with the empty-droplet
+  background (`raw_matrix/` minus `filter_matrix/`, non-zero barcodes),
+  emitting `scrna/qc/{sample}.doublet_ambient.tsv` (summary) and
+  `...cells.tsv` (per-cell). The summary also carries identifiability
+  covariates: cosine(ambient, mean-cell) and per-cluster cosines;
+  `scrna_metrics.py` promotes `doublet_pct`, `ambient_pct`
+  (= 100 × DecontX median contamination, with `ambient_pct_method`),
+  `ambient_identifiable` (cosine < 0.90) and 14 QC covariates into
+  `report/scrna_metrics.tsv`; downstream `cohort_tables` / clinical report
+  pick them up automatically. Samples without a QC summary keep the explicit
+  `not_assessed(tool_lacks)` markers. `scrna_metrics_cohort` now routes its
+  inputs by basename (`--inputs`).
+
 ### Changed
 - **Fleet-conformance: path defaults are now relative placeholders.** Every
   absolute `/home/data/...` value in `venus.oxoflow [config]` is rewritten to a

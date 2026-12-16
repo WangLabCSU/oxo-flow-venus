@@ -1,0 +1,13 @@
+# Venus single-cell doublet + ambient-RNA QC environment (N13).
+# scDblFinder + DecontX (celda) over dnbc4tools count matrices. Kept separate
+# from envs/scrna (which stays dependency-light for counting/corroboration).
+[workspace]
+name = "venus-scrna-qc"
+channels = ["conda-forge", "bioconda"]
+platforms = ["linux-64"]
+
+[dependencies]
+r-base = ">=4.3"
+r-matrix = "*"
+bioconductor-scdblfinder = "*"
+bioconductor-celda = "*"
