@@ -154,7 +154,10 @@ def unwrap_bash_c(cmd: str) -> str | None:
         return None
     # Prelude separator is a NEWLINE in engine-recorded commands; tolerate a
     # trailing ``;`` too so hand-written/legacy forms strip cleanly.
-    return re.sub(r"^\s*set\s+-[euo\w]+\s+pipefail\s*;?\s*", "", m.group(1))
+    inner = m.group(1)
+    # Undo POSIX single-quote escapes produced by the engine's outer quoting.
+    inner = inner.replace("'\\''", "'").replace("'\"'\"'", "'")
+    return re.sub(r"^\s*set\s+-[euo\w]+\s+pipefail\s*;?\s*", "", inner)
 
 
 def _key_hit(tok: str, key: str) -> bool:
@@ -177,54 +180,227 @@ def _key_hit(tok: str, key: str) -> bool:
     return tok.startswith(key) and tok[len(key):len(key) + 1] != "_"
 
 
-_CMD_SEP = re.compile(r"&&|\|\||;|\n|\|")
-_CMD_LEAD = re.compile(
-    r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+"
-    r"|then\s+|do\s+|else\s+|[({]\s*|!\s*|time\s+|exec\s+|env\s+)"
-)
 _INTERP_ARG = {"python", "python3", "Rscript", "bash", "sh", "perl"}
+_LEAD_WORDS = {"then", "do", "else", "time", "exec", "env", "!"}
+_ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# Interpreter options that consume the next token as their value. Without
+# this, `python3 -W ignore script.py` would take "ignore" as the script name.
+_OPTS_WITH_VALUE = {
+    "python": {"-W", "-X", "-Q"},
+    "python3": {"-W", "-X", "-Q"},
+    "perl": {"-I", "-M", "-m"},
+    "Rscript": set(),
+}
+
+
+def _shell_segments(cmd: str) -> list[list[str]]:
+    """Quote-aware split of shell text into simple-command token lists.
+
+    Separators (``&&``, ``||``, ``;``, ``|``, newline) inside single/double
+    quotes are literal text, not command boundaries; whitespace inside quotes
+    stays inside one token; ``$(...)`` substitutions stay inside their word.
+    """
+    segs: list[list[str]] = []
+    cur: list[str] = []
+    buf: list[str] = []
+    in_word = False
+    quote = ""
+    sub_depth = 0
+    i, n = 0, len(cmd)
+
+    def flush_word() -> None:
+        nonlocal buf, in_word
+        if in_word:
+            cur.append("".join(buf))
+            buf = []
+            in_word = False
+
+    def flush_seg() -> None:
+        flush_word()
+        if cur:
+            segs.append(list(cur))
+            cur.clear()
+
+    while i < n:
+        ch = cmd[i]
+        if quote == "'":
+            in_word = True
+            if ch == "'":
+                quote = ""
+            else:
+                buf.append(ch)
+            i += 1
+            continue
+        if quote == '"':
+            in_word = True
+            if ch == "\\" and i + 1 < n and cmd[i + 1] in '"\\$`':
+                buf.append(cmd[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                quote = ""
+            else:
+                buf.append(ch)
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            in_word = True
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            buf.append(cmd[i + 1])
+            in_word = True
+            i += 2
+            continue
+        if ch == "$" and i + 1 < n and cmd[i + 1] == "(":
+            sub_depth += 1
+            buf.extend(("$", "("))
+            in_word = True
+            i += 2
+            continue
+        if sub_depth > 0:
+            if ch == "(":
+                sub_depth += 1
+            elif ch == ")":
+                sub_depth -= 1
+            buf.append(ch)
+            in_word = True
+            i += 1
+            continue
+        if ch in ("\n", ";"):
+            flush_seg()
+            i += 1
+            continue
+        if ch in ("|", "&"):
+            if i + 1 < n and cmd[i + 1] == ch:  # && or ||
+                i += 1
+            flush_seg()
+            i += 1
+            continue
+        if ch in " \t\r":
+            flush_word()
+            i += 1
+            continue
+        buf.append(ch)
+        in_word = True
+        i += 1
+    flush_seg()
+    return segs
+
+
+def _strip_lead(tokens: list[str]) -> list[str]:
+    """Drop leading shell keywords, env assignments and grouping punctuation."""
+    toks = list(tokens)
+    while toks:
+        t = toks[0]
+        stripped = t.lstrip("({!").strip()
+        if stripped != t:
+            if stripped:
+                toks[0] = stripped
+            else:
+                toks.pop(0)
+            continue
+        if t in _LEAD_WORDS or _ENV_ASSIGN.match(t):
+            toks.pop(0)
+            continue
+        break
+    return toks
+
+
+def _interp_script_arg(cw: str, args: list[str]) -> str | None:
+    """Script/module argument of an interpreter, skipping option values."""
+    takes = _OPTS_WITH_VALUE.get(cw, set())
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            return args[i + 1] if i + 1 < len(args) else None
+        if a.startswith("-") and a != "-":
+            opt = a.split("=", 1)[0]
+            if "=" in a:
+                i += 1
+                continue
+            if opt in ("-c", "-e", "-E"):
+                return None  # inline command/expression, not a script file
+            if opt == "-m":
+                return args[i + 1] if i + 1 < len(args) else None
+            if opt in takes:
+                i += 2
+                continue
+            i += 1
+            continue
+        return a
+    return None
 
 
 def command_identities(cmd: str) -> list[str]:
     """Basenames of commands INVOKED by ``cmd``, in execution order.
 
-    Splits on shell operators and strips leading env assignments / control
-    keywords, so only the leading word of each command segment is recorded
-    (plus the script argument of an interpreter, or the jar of ``java``).
-    Option values and data-file arguments are deliberately NOT identities —
-    the old token scan let ``--predictors '... MixMHCpred PRIME ...'`` or
-    ``multiqc qc/fastqc ...`` hijack the rule's tool attribution.
+    Splits on unquoted shell operators and strips leading env assignments /
+    control keywords, so only the leading word of each command segment is
+    recorded (plus the script argument of an interpreter, or the jar of
+    ``java``). Option values and data-file arguments are deliberately NOT
+    identities — the old token scan let ``--predictors '... MixMHCpred PRIME
+    ...'`` or ``multiqc qc/fastqc ...`` hijack the rule's tool attribution.
     """
     out: list[str] = []
-    for seg in _CMD_SEP.split(cmd):
-        s = seg.strip()
-        for _ in range(8):
-            s2 = _CMD_LEAD.sub("", s).strip()
-            if s2 == s:
-                break
-            s = s2
-        w = s.split()
-        if not w:
+    for tokens in _shell_segments(cmd):
+        toks = _strip_lead(tokens)
+        if not toks:
             continue
-        cw = Path(w[0]).name
+        cw = Path(toks[0]).name
         out.append(cw)
         if cw in _INTERP_ARG:
-            args = [x for x in w[1:] if not x.startswith("-")]
-            if args:
-                out.append(Path(args[0].strip("\"'")).name)
+            arg = _interp_script_arg(cw, toks[1:])
+            if arg:
+                out.append(Path(arg).name)
         elif cw == "java":
-            for i, x in enumerate(w):
-                if x == "-jar" and i + 1 < len(w):
-                    out.append(Path(w[i + 1].strip("\"'")).name)
+            for i, x in enumerate(toks):
+                if x == "-jar" and i + 1 < len(toks):
+                    out.append(Path(toks[i + 1]).name)
                     break
     return out
 
 
 def _is_vep_perl(cmd: str) -> bool:
-    # Both the Rust (vep-rs) and Perl (ensembl-vep) wrappers are named `vep`;
-    # plugins + the Perl cache dir only exist in the Perl path.
-    return ("--dir_plugins" in cmd or "vep_perl" in cmd
-            or "vep_cache_perl" in cmd)
+    # Both the Rust (vep-rs) and Perl (ensembl-vep) wrappers are named `vep`.
+    # Decide from the parsed options of the vep invocation itself — a data
+    # filename or log path containing "vep_perl" must not relabel vep-rs.
+    for tokens in _shell_segments(cmd):
+        toks = _strip_lead(tokens)
+        if not toks:
+            continue
+        binary = toks[0]
+        cw = Path(binary).name
+        if not _key_hit(cw, "vep"):
+            continue
+        args = toks[1:]
+        has_plugins = False
+        has_json_cache = False
+        cache_val = ""
+        for i, a in enumerate(args):
+            opt, sep, inline = a.partition("=")
+            val = inline if sep else (
+                args[i + 1] if i + 1 < len(args)
+                and not args[i + 1].startswith("-") else "")
+            if opt == "--dir_plugins":
+                has_plugins = True
+            elif opt == "--dir_cache":
+                cache_val = val
+            elif opt == "--json_cache":
+                has_json_cache = True
+        if has_plugins:
+            return True
+        if has_json_cache:
+            return False
+        if "vep_perl" in cache_val or "vep_cache_perl" in cache_val:
+            return True
+        if "vep_perl" in binary or "ensembl-vep" in binary:
+            return True
+        return False
+    toks = [t for seg in _shell_segments(cmd) for t in seg]
+    return "--dir_plugins" in toks
 
 
 def _vep_meta(cmd: str) -> tuple[str, str]:
@@ -245,20 +421,32 @@ def _meta_scan(cmd: str) -> tuple[str, str] | None:
 
 
 def _scripts_tool(cmd: str) -> str:
-    base = Path(first_word(cmd)).name
-    scan = [t for t in cmd.split()[1:] if not t.startswith("-")]
+    segs = _shell_segments(cmd)
+    first = _strip_lead(segs[0]) if segs else cmd.split()
+    base = Path(first[0]).name if first else ""
     if base in INTERPRETERS:  # python3 script.py -> script tool identity
-        for tok in scan:
-            b = Path(tok).name
-            if b.endswith((".py", ".R")):
-                return b
+        arg = _interp_script_arg(base, first[1:])
+        if arg and arg.lower().endswith((".py", ".r")):
+            return Path(arg).name
     # Multi-statement inner scripts (post bash -c unwrap): the first command
     # may be mkdir/export housekeeping while the analytical identity is a
     # later script token — scan for it before falling back to the base.
-    for tok in scan:
-        b = Path(tok).name
-        if b.endswith((".py", ".R")):
-            return b
+    for toks in segs:
+        toks = _strip_lead(toks)
+        if not toks:
+            continue
+        cw = Path(toks[0]).name
+        cands = []
+        if cw in INTERPRETERS:
+            a = _interp_script_arg(cw, toks[1:])
+            if a:
+                cands.append(a)
+        else:
+            cands.extend(t for t in toks[1:] if not t.startswith("-"))
+        for tok in cands:
+            b = Path(tok).name
+            if b.endswith((".py", ".R")):
+                return b
     return base
 
 
@@ -337,20 +525,95 @@ def load_manifest(
     return manifest
 
 
+_BUILTIN_VARS = {
+    "input", "output", "log", "threads", "params", "wildcard", "rule",
+    "resources", "config",
+}
+_STRUCT_FIELDS = (
+    "shell", "script", "input", "output", "expand_inputs", "when", "wildcard",
+)
+
+
+def _rule_allows_instance_suffix(rule: dict) -> bool:
+    """Whether the engine can instantiate this rule into ``name_<suffix>`` keys.
+
+    A rule instantiated per wildcard carries unbound ``{placeholder}`` or
+    ``wildcard.*`` references in its template. A rule whose expand_inputs
+    variables are all bound (e.g. ``pair_id: config.pairs_list``) and whose
+    output path has no placeholder is a singleton keyed by the bare rule name;
+    a stale ``<name>_<other>`` key must not be folded into it. Rule dicts with
+    no structural declaration (minimal manifests in unit tests) keep the
+    legacy prefix behaviour.
+    """
+    if not any(k in rule for k in _STRUCT_FIELDS):
+        return True
+    bound: set[str] = set()
+    ei = rule.get("expand_inputs")
+    items = []
+    if isinstance(ei, dict):
+        items = [ei]
+    elif isinstance(ei, list):
+        items = [x for x in ei if isinstance(x, dict)]
+    if not items:
+        # Wildcard-instantiated rules without expand_inputs carry their
+        # placeholders in the template (handled below) or are declared only
+        # as a name in minimal manifests — allow suffix attribution.
+        return True
+    for item in items:
+        vars_ = item.get("variables")
+        if isinstance(vars_, dict):
+            bound.update(str(k) for k in vars_)
+        pat = item.get("pattern", "")
+        if isinstance(pat, str) and "wildcard." in pat:
+            return True
+        for m in re.findall(r"\{([A-Za-z_][A-Za-z0-9_.]*)", pat):
+            base = m.split(".")[0].split("[")[0]
+            if base not in _BUILTIN_VARS and base not in bound:
+                return True
+    texts: list[str] = []
+    for k in ("shell", "script", "when"):
+        v = rule.get(k)
+        if isinstance(v, str):
+            texts.append(v)
+    for k in ("input", "output", "log"):
+        v = rule.get(k)
+        if isinstance(v, str):
+            texts.append(v)
+        elif isinstance(v, list):
+            texts.extend(str(x) for x in v)
+    for s in texts:
+        if "wildcard." in s:
+            return True
+        for m in re.findall(r"\{([A-Za-z_][A-Za-z0-9_.]*)", s):
+            base = m.split(".")[0].split("[")[0]
+            if base in _BUILTIN_VARS or base in bound:
+                continue
+            return True
+    return False
+
+
 def _attribute_keys(keys, manifest):
     # Map manifest rule name -> checkpoint keys attributed to it.
     # Longest-first so ascat_cohort_tumoronly is never mis-attributed to
     # its prefix sibling ascat_cohort.
-    names = sorted(
-        (r.get('name', '?') for rules in manifest.values() for r in rules),
-        key=len, reverse=True,
-    )
+    rules: dict[str, dict] = {}
+    for rules_list in manifest.values():
+        for r in rules_list:
+            n = r.get("name", "?")
+            if isinstance(r, dict) and n not in rules:
+                rules[n] = r
+    names = sorted(rules, key=len, reverse=True)
     attributed = {}
     for key in keys:
         for name in names:
-            if key == name or key.startswith(name + '_'):
+            if key == name:
                 attributed.setdefault(name, []).append(key)
                 break
+            if key.startswith(name + "_"):
+                if _rule_allows_instance_suffix(rules[name]):
+                    attributed.setdefault(name, []).append(key)
+                    break
+                continue
     return attributed
 
 
@@ -382,6 +645,46 @@ def attribute_rule_runs(
     return attributed
 
 
+_INPUT_REF = re.compile(r"\{input\[(\d+)\]\}")
+_CONFIG_REF = re.compile(r"\{config\.([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def _probe_cmd(rule: dict, config: dict | None = None) -> str:
+    """Shell template with {input[N]} (and config values) substituted.
+
+    Without substitution ``Rscript {input[2]}`` names no script, so a rule
+    rotated out of the checkpoint window could not be attributed to its tool.
+    """
+    cmd = rule.get("shell", "") or rule.get("script", "") or ""
+    inputs = rule.get("input") or []
+    if isinstance(inputs, str):
+        inputs = [inputs]
+    cfg = config or {}
+
+    def sub_input(m):
+        i = int(m.group(1))
+        return str(inputs[i]) if 0 <= i < len(inputs) else m.group(0)
+
+    def sub_cfg(m):
+        key = m.group(1)
+        return str(cfg[key]) if key in cfg else m.group(0)
+
+    cmd = _INPUT_REF.sub(sub_input, cmd)
+    cmd = _CONFIG_REF.sub(sub_cfg, cmd)
+    return cmd
+
+
+def _rec_state(rec: dict) -> str:
+    """Classify a rule_runs record: success / failed / cancelled."""
+    if rec.get("status") == "cancelled" or (
+        rec.get("exit_code") is None and rec.get("skip_reason")
+    ):
+        return "cancelled"
+    if rec.get("exit_code") == 0:
+        return "success"
+    return "failed"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--checkpoint", required=True, help=".oxo-flow/checkpoint.json")
@@ -409,6 +712,7 @@ def main() -> int:
         return 2
     attributed = attribute_rule_runs(rule_runs, manifest)
     verdicts = cp.get('when_verdicts', {}) or {}
+    config = cp.get('config_snapshot', {}) or {}
     completed = set(cp.get('completed_rules', []) or [])
     attributed_v = attribute_when_verdicts(verdicts, manifest)
 
@@ -447,7 +751,7 @@ def main() -> int:
                 # Gated off by its `when` condition and never executed:
                 # attribute the tool from the workflow template. Do NOT claim
                 # success or "no checkpoint record".
-                cmd = rule.get("shell", "") or rule.get("script", "") or ""
+                cmd = _probe_cmd(rule, config)
                 probe = cmd + " " + " ".join(
                     str(x) for x in (rule.get("input") or [])
                 )
@@ -472,11 +776,25 @@ def main() -> int:
                 cmd = rep.get("command", "")
                 tool = tool_name(cmd) or "—"
                 cit = citation_for(cmd)
-                failed = [k for k in active if recs[k].get("exit_code") != 0]
+                states = {k: _rec_state(recs[k]) for k in active}
+                failed = [k for k in active if states[k] == "failed"]
+                cancelled = [k for k in active if states[k] == "cancelled"]
+                succeeded = len(active) - len(failed) - len(cancelled)
                 if failed:
                     code = recs[failed[0]].get("exit_code")
                     status = (f"exit {code} "
                               f"({len(failed)}/{len(active)} instance(s) failed)")
+                    if cancelled:
+                        status += f" + {len(cancelled)} cancelled"
+                elif cancelled:
+                    reason = recs[cancelled[0]].get("skip_reason") or ""
+                    detail = f": {reason}" if reason else ""
+                    if succeeded:
+                        status = (f"✓ success ({succeeded} instance(s)) + "
+                                  f"{len(cancelled)} cancelled{detail}")
+                    else:
+                        status = (f"cancelled ({len(cancelled)}/{len(active)} "
+                                  f"instance(s){detail})")
                 else:
                     status = f"✓ success ({len(active)} instance(s))"
                 if skipped:
@@ -486,7 +804,7 @@ def main() -> int:
                 # Rotated out of the checkpoint window: identify the tool from
                 # the rule's shell template plus its declared inputs (scripts
                 # appear as {input[N]} placeholders in the template).
-                cmd = rule.get("shell", "") or rule.get("script", "") or ""
+                cmd = _probe_cmd(rule, config)
                 probe = cmd + " " + " ".join(
                     str(x) for x in (rule.get("input") or [])
                 )

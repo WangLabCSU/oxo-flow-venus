@@ -480,6 +480,90 @@ class SkippedWhenStatus(unittest.TestCase):
         self.assertIn('no checkpoint record', row)
 
 
+class Audit20261216Fixes(unittest.TestCase):
+    def test_bound_expand_rule_rejects_stale_suffix(self):
+        manifest = {"m": [
+            {"name": "neoantigen_cohort", "expand_inputs": {
+                "pattern": "neoantigen/{pair_id}.summary.tsv",
+                "variables": {"pair_id": "config.pairs_list"}},
+             "output": ["report/neoantigen_cohort.tsv"],
+             "shell": "python collect_neoantigen.py"},
+            {"name": "neoantigen_cohort_paired", "shell": "echo x"},
+        ]}
+        got = mfr._attribute_keys(
+            ["neoantigen_cohort", "neoantigen_cohort_paired"], manifest)
+        self.assertEqual(got.get("neoantigen_cohort"),
+                         ["neoantigen_cohort"])
+        self.assertEqual(got.get("neoantigen_cohort_paired"),
+                         ["neoantigen_cohort_paired"])
+        # a truly instantiated rule still accepts its instance suffix
+        manifest["m"].append({
+            "name": "gather_chr_vcfs",
+            "expand_inputs": {
+                "pattern": "vcf.raw/{pair_id}/{chrom}.vcf.gz",
+                "variables": {"chrom": "config.chromosomes"}},
+            "output": ["vcf.raw/{pair_id}.vcf.gz"],
+            "shell": "bcftools concat {input}"})
+        got2 = mfr._attribute_keys(
+            ["neoantigen_cohort", "neoantigen_cohort_paired",
+             "gather_chr_vcfs_GC01"], manifest)
+        self.assertEqual(got2.get("gather_chr_vcfs"),
+                         ["gather_chr_vcfs_GC01"])
+
+    def test_probe_substitutes_input_and_config(self):
+        rule = {"name": "ascat_paired",
+                "input": ["{config.venus_tools}/a.py", "b", "/x/run_ascat.R"],
+                "shell": "Rscript {input[2]} --in {config.pon}"}
+        probe = mfr._probe_cmd(rule, {"pon": "/ref/pon.vcf"})
+        self.assertIn("/x/run_ascat.R", probe)
+        self.assertNotIn("{input[2]}", probe)
+        self.assertIn("/ref/pon.vcf", probe)
+        self.assertEqual(mfr.tool_name(probe), "ASCAT")
+
+    def test_cancelled_record_not_counted_failed(self):
+        self.assertEqual(mfr._rec_state(
+            {"status": "cancelled", "skip_reason": "aborted"}), "cancelled")
+        self.assertEqual(mfr._rec_state({"exit_code": 0}), "success")
+        self.assertEqual(mfr._rec_state({"exit_code": 1}), "failed")
+
+    def test_vep_perl_requires_option_not_substring(self):
+        rs = ("vep --input_file a.vcf --json_cache /c --output_file "
+              "/logs/vep_cache_perl.out")
+        self.assertEqual(mfr.tool_name(rs), "vep-rs")
+        perl = ("perl /opt/vep/vep --dir_cache /ref/vep_cache_perl "
+                "--dir_plugins /ref/vep_plugins --input_file a.vcf")
+        self.assertEqual(mfr.tool_name(perl), "Ensembl VEP (Perl)")
+        rs2 = ("vep --dir_cache /ref/vep_cache --json_cache /ref/jc "
+               "--dir_plugins_like_name /x")
+        self.assertEqual(mfr.tool_name(rs2), "vep-rs")
+
+    def test_interp_skips_option_values_and_quotes(self):
+        ids = mfr.command_identities(
+            "python3 -W ignore /a/s.py --x 'a && b' && echo done")
+        self.assertEqual(ids, ["python3", "s.py", "echo"])
+        self.assertEqual(
+            mfr.tool_name("python3 -W ignore /a/msi_frameshift_join.py --o y"),
+            "msi_frameshift_join.py")
+        # quoted separator does not split
+        self.assertEqual(
+            mfr.command_identities("echo 'a; b' && fastp -i a -o b"),
+            ["echo", "fastp"])
+
+    def test_pixi_wrapped_quoted_escape_restored(self):
+        # Real engine checkpoint shape: outer bash -c single-quoted with
+        # POSIX '\'' escapes around inner quoted paths.
+        cmd = ("pixi run --manifest-path envs/qc/pixi.toml bash -c "
+               "'set -euo pipefail\n"
+               "mkdir -p '\\''qc/trim'\\''\n"
+               "mkdir -p qc/trim logs/fastp && fastp --in1 a --in2 b "
+               "--out1 c --out2 d 2> logs/fastp/fastp.log'")
+        inner = mfr.unwrap_bash_c(cmd)
+        self.assertIn("mkdir -p 'qc/trim'", inner)
+        self.assertEqual(mfr.tool_name(cmd), "fastp")
+        self.assertEqual(
+            mfr.command_identities(inner), ["mkdir", "mkdir", "fastp"])
+
+
 class VersionsTable(unittest.TestCase):
     def test_predictor_versions_present(self):
         names = {t for t, _, _ in mfr.VERIFIED_VERSIONS}
