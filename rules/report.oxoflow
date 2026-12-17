@@ -308,9 +308,10 @@ python {config.venus_tools}/collect_neoantigen.py \
 # Cohort HLA-LOH table (venus#31 P1). Pivots the per-pair spechla-loh calls
 # (hla_loh/{pair_id}.loh.tsv) to one row per patient, keeping class-I
 # (HLA-A/-B/-C) and class-II loss separate. The hla_loh rule is itself gated
-# on a matched normal (wildcard.control != '') AND run_hla_loh, so a
-# tumor-only or LOH-off cohort has no per-pair tables to collect; the
-# companion rule hla_loh_cohort_none writes the header-only table (twin of
+# on a matched normal (wildcard.control != ''), run_hla_loh, run_neoantigen
+# and run_ascat, so a tumor-only, LOH-off, neoantigen-off, ascat-off or
+# zero-pair cohort has no per-pair tables to collect; the companion rule
+# hla_loh_cohort_none writes the header-only table (twin of
 # msi_cohort_tumoronly) so icb_linkage always sees report/hla_loh_cohort.tsv.
 [[rules]]
 name = "hla_loh_cohort"
@@ -334,9 +335,10 @@ python {config.venus_tools}/collect_hla_loh.py \
 """
 
 # Complement of hla_loh_cohort: no per-pair LOH tables exist (tumor-only
-# cohort, or HLA-LOH not enabled), so write the header-only table that keeps
-# icb_linkage alive. Reuses the SAME collector with no --inputs so the header
-# can never drift from the producing rule.
+# cohort, HLA-LOH not enabled, run_neoantigen=false, run_ascat=false, or no
+# pairs), so write the header-only table that keeps icb_linkage alive. Reuses
+# the SAME collector with no --inputs so the header can never drift from the
+# producing rule.
 [[rules]]
 name = "hla_loh_cohort_none"
 description = "Write header-only HLA-LOH cohort table (no per-pair LOH calls)"

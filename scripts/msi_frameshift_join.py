@@ -181,9 +181,9 @@ def write_md(path: str, rows: list[dict], strong_nm: str,
     if neo_header_only:
         lines += [
             "- Frameshift neoantigens: this cohort's"
-            " `report/neoantigen_cohort.tsv` is header-only (the neoantigen"
-            " report ran but emitted no class-I frameshift calls), so every"
-            " frameshift cell below is honestly"
+            " `report/neoantigen_cohort.tsv` is header-only (neoantigen"
+            " module disabled via run_neoantigen=false or the report emitted"
+            " no rows), so every frameshift cell below is honestly"
             f" `{NOT_AVAILABLE}`.",
         ]
     elif n_fs == 0:

@@ -51,7 +51,7 @@ plans are unchanged:
 |---|---|---|
 | `run_ecdna=false` | `ampliconsuite` (AmpliconSuite ecDNA/AA; AA_DATA_REPO reference) | `ampliconsuite_notrun`: same 5 TSVs + `.suite_finished` as header-only/not-run markers; `ecdna_cohort` stays resolvable and the report renders ecDNA as not run |
 | `run_neoantigen=false` | `vep_reannotate_plugins`, `hla_type_dna`, `gene_symbol_map`, `pvacseq_run*`, `neoantigen_report*`, `pvacfuse_run*`, `scrna_corroboration`; also SpecHLA-dependent `hla_loh`, `hla_dna_rna_qc`, `hla_loh_cohort` | `neoantigen_cohort_none` writes the header-only cohort table; `hla_loh_cohort_none` already covers LOH-off; the report renders neoantigen as not run |
-| `run_ascat=false` | `ascat_paired`, `ascat_cohort`, `hla_loh` | `ascat_cohort_notrun` writes the header-only cohort table (alongside the existing tumor-only companion); report renders ASCAT as not run |
+| `run_ascat=false` | `ascat_paired`, `ascat_cohort`, `hla_loh`, `hla_loh_cohort` | `ascat_cohort_notrun` writes the header-only cohort table (alongside the existing tumor-only companion); report renders ASCAT as not run |
 | `run_verifybamid2=false` | `wgs_verifybamid2` (1000G SVD panel) | `wgs_verifybamid2_notrun` writes not-run `.selfSM`/`.Ancestry` markers; `wgs_alignqc_summary` reports `contamination_freemix = not_assessed(no_selfSM)` |
 
 Companions share the active rules' declared output paths and carry

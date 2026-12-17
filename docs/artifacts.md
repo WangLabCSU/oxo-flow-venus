@@ -290,10 +290,9 @@ convention the evidence/biomarker/therapy tables are declared
 ## Coverage statement
 
 The census tables above were generated when the repo had 13 rule files
-(40 rules); the manifest now holds **18 `rules/*.oxoflow` files (82 rules)**
-after the ecDNA/clinical/neoantigen/hla_qc/tcr additions — those module tables
-are included above, but the 561-instance / 1,553-file cohort census predates
-them and counts only the rules that existed in the reference `processed-wsx` run
+(40 rules); the manifest now holds **18 `rules/*.oxoflow` files (90 rules)**
+after the ecDNA/clinical/neoantigen/hla_qc/tcr/N13/heavy-module-gate additions
+— those module tables are included above, but the 561-instance / 1,553-file cohort census predates
 (`2026-10` ground truth). The live CRC checkpoint (`.oxo-flow/checkpoint.json`)
 now reports **772 completed rule instances (DAG size 834)**, so treat the live
 checkpoint — not the table above — as authoritative for current counts. The

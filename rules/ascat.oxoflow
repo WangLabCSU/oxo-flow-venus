@@ -154,6 +154,6 @@ shell = """
 mkdir -p ascat logs && \
 printf 'pair\tsample\tpurity\tploidy\tpsi\taberrant_cell_fraction\tgoodness_of_fit\tnon_aberrant\tfailed\tn_segments\n' \
     > ascat/cohort_ascat.tsv && \
-printf '[ascat_cohort_notrun] run_ascat=false: header-only table (ASCAT not executed)\n' \
+printf '[ascat_cohort_notrun] header-only table (ASCAT disabled or no pairs)\n' \
     > logs/ascat_cohort.log
 """

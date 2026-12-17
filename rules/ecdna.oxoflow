@@ -9,7 +9,9 @@ description = "ecDNA / focal amplification reconstruction with AmpliconSuite (CN
 # (~60x WGS: 601.9s total, 0 amplicons — see docs/20261022-ampliconsuite-ecdna-survey.md).
 #
 # Input is the BQSR BAM only — no matched-normal dependency — so the rule
-# instantiates in BOTH paired and tumor-only cohorts (no when-gate).
+# instantiates in BOTH paired and tumor-only cohorts when run_ecdna is true;
+# when run_ecdna=false, ampliconsuite_notrun writes the same declared outputs
+# as header-only/not-run markers.
 # The suite's internal CNVkit tumor-only step consumes the AA_DATA_REPO
 # reference set (AA_DATA_REPO/hg38/GRCh38_CNVkit_median_autosome.hg38.cnn
 # style prebuilt references), the same lineage as config.cnv_reference.

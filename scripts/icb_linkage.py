@@ -453,8 +453,9 @@ def write_md(path: str, rows: list[dict], suffixes: str,
     if loh_header_only:
         lines += [
             "- HLA-LOH: header-only `report/hla_loh_cohort.tsv` (HLA-LOH"
-            " needs a matched normal; tumor-only cohort), so every HLA-LOH"
-            f" cell below is honestly `{NOT_AVAILABLE}`.",
+            " disabled via run_hla_loh/run_ascat/run_neoantigen=false, or no"
+            " matched-normal pairs), so every HLA-LOH cell below is honestly"
+            f" `{NOT_AVAILABLE}`.",
         ]
     elif n_loh == 0:
         lines += [
