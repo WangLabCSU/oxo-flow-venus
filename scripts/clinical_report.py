@@ -304,6 +304,12 @@ NEOANTIGEN_NOT_RUN = (
     "WGS plus bulk RNA for the expression filter)._\n")
 
 
+ECDNA_NOT_RUN = (
+    "_eCDNA/AmpliconSuite analysis did not run for this cohort "
+    "(no rows in report/cohort_ecdna.tsv; enable run_ecdna=true with the "
+    "AmpliconSuite reference bundle)._\n"
+)
+
 ECDNA_METHODS = (
     "Focal amplification architecture was reconstructed with "
     "AmpliconSuite-pipeline (v1.6, CNVkit seed intervals -> AmpliconArchitect "
@@ -484,10 +490,13 @@ def main() -> int:
 
     if args.ecdna:
         parts.append("## ecDNA / focal amplification (AmpliconSuite)\n")
-        parts.append(ECDNA_METHODS)
-        parts.append(tsv_markdown(
-            args.ecdna, title="ecDNA counts per sample",
-            only=["sample", "ecDNA_count"]))
+        if read_tsv(args.ecdna):
+            parts.append(ECDNA_METHODS)
+            parts.append(tsv_markdown(
+                args.ecdna, title="ecDNA counts per sample",
+                only=["sample", "ecDNA_count"]))
+        else:
+            parts.append(ECDNA_NOT_RUN)
 
     if args.neoantigen_cohort:
         parts.append("## Neoantigen burden (MHC-I MHCflurry + MHC-II "

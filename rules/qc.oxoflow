@@ -234,7 +234,7 @@ cd ../..
 [[rules]]
 name = "wgs_verifybamid2"
 description = "VerifyBamID2 contamination estimate (FREEMIX) on the BQSR BAM"
-when = "wildcard.assay == 'wgs'"
+when = "config.run_verifybamid2 == 'true' && wildcard.assay == 'wgs'"
 input = [
     "bqsr/{sample}/{sample}.bqsr.bam",
     "bqsr/{sample}/{sample}.bqsr.bai",
@@ -261,6 +261,33 @@ mkdir -p qc/alignqc logs/wgs_verifybamid2 && \
     --Output qc/alignqc/{sample} \
     --NumThread {threads} \
     2> {log}
+"""
+
+# Companion for run_verifybamid2=false: write not-run marker outputs under
+# the same declared paths so wgs_alignqc_summary's expand_inputs still
+# resolves; collect_alignqc.py parses no FREEMIX row and renders the
+# explicit contamination_freemix = not_assessed(no_selfSM) marker.
+[[rules]]
+name = "wgs_verifybamid2_notrun"
+description = "Not-run VerifyBamID2 marker (contamination module disabled)"
+when = "config.run_verifybamid2 != 'true' && wildcard.assay == 'wgs'"
+input = []
+output = [
+    "qc/alignqc/{sample}.selfSM",
+    "qc/alignqc/{sample}.Ancestry",
+]
+protected_output = [
+    "qc/alignqc/{sample}.selfSM",
+    "qc/alignqc/{sample}.Ancestry",
+]
+threads = 1
+memory = "1G"
+environment = { pixi = "envs/report/pixi.toml" }
+shell = """
+mkdir -p qc/alignqc logs/wgs_verifybamid2 && \
+printf '# not run (config.run_verifybamid2=false)\n' > qc/alignqc/{sample}.selfSM && \
+printf '# not run (config.run_verifybamid2=false)\n' > qc/alignqc/{sample}.Ancestry && \
+printf '[wgs_verifybamid2_notrun] run_verifybamid2=false\n' > logs/wgs_verifybamid2/{sample}.log
 """
 
 # Collector: one row per DNA sample -> mapping rate / duplicate rate / insert

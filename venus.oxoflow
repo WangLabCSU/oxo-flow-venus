@@ -32,17 +32,21 @@ sample_groups_file = "config/groups.tsv"
 shell_prelude = "set -euo pipefail"
 
 # Disk-pressure guard (engine PR #845; requires oxo-flow with #843/#844 —
-# commit a456c796 or later, not yet in a release tag). The workdir lives on
-# the shared /home/data volume, so the floor protects the volume, not just
-# this run:
-#   - free < 5T  ("Reclaim"): completed rules' temporary outputs are
+# commit a456c796 or later, not yet in a release tag). The workdir may sit on
+# a shared volume, so the floor protects the volume, not just this run:
+#   - free < 100G ("Reclaim"): completed rules' temporary outputs are
 #     tombstoned and unlinked mid-run — protected_output and leaf outputs
 #     are never touched.
-#   - free < 2T  ("Hold"): new dispatches withheld while in-flight rules
+#   - free < 20G  ("Hold"): new dispatches withheld while in-flight rules
 #     finish; sustained Hold aborts with a checkpoint for `oxo-flow resume`.
+# The earlier 5T/2T defaults made every run abort on smaller shared volumes
+# (e.g. a 21T cluster volume with ~170G free) and could never be overridden
+# by a profile or --arg; 100G/20G still protects against volume exhaustion
+# while remaining satisfiable on small/training/test hosts. Cohorts on a
+# large shared production volume can raise both values in their cohort file.
 [engine]
-min_free_disk = "2T"
-reclaim_free_disk = "5T"
+min_free_disk = "20G"
+reclaim_free_disk = "100G"
 
 # ---------------------------------------------------------------------------
 # Config — override any key at runtime with `oxo-flow run --arg KEY=VALUE`.
@@ -320,6 +324,23 @@ tumor_only = "false"
 # be set by the operator: default "true" keeps existing (DNA-bearing) runs
 # unchanged; a no-DNA run passes --arg has_dna=false.
 has_dna = "true"
+
+# Optional heavy-module gates (string flags, same convention as run_bqsr;
+# default "true" preserves the existing production plan). Setting one false
+# on a fixture/small host or when the module's reference bundle is absent
+# skips the gated producers and activates header-only companion rules that
+# write the same output paths so the report chain stays resolvable; reports
+# render explicit "not run" statements for disabled modules.
+#   run_ecdna        AmpliconSuite (rules/ecdna.oxoflow)
+#   run_neoantigen   SpecHLA + VEP plugins + pVACseq/pVACfuse + neoantigen
+#                    reports (rules/neoantigen.oxoflow); also gates the
+#                    HLA-LOH/consistency consumers that need SpecHLA output
+#   run_ascat        ASCAT paired purity/ploidy (rules/ascat.oxoflow)
+#   run_verifybamid2 VerifyBamID2 contamination (rules/qc.oxoflow)
+run_ecdna = "true"
+run_neoantigen = "true"
+run_ascat = "true"
+run_verifybamid2 = "true"
 
 # Cross-sample contamination (N11, rules/qc.oxoflow wgs_verifybamid2):
 # VerifyBamID2 static binary and the 1000G phase3 100k-marker b38 SVD panel

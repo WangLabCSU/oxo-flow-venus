@@ -237,6 +237,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--inputs", nargs="*", default=[],
                     help="mixed rule inputs: metrics_summary.xls and *.doublet_ambient.tsv")
+    ap.add_argument("--none", action="store_true",
+                    help="write a header-only table for a no-scRNA cohort")
     ap.add_argument("--metrics", nargs="*", default=None,
                     help="explicit metrics_summary.xls paths")
     ap.add_argument("--samples", nargs="*", default=None,
@@ -246,9 +248,12 @@ def main() -> int:
     ap.add_argument("--output", required=True)
     args = ap.parse_args()
 
-    metrics, qc_by_sample = resolve_inputs(args)
-    if metrics is None:
-        return 1
+    if args.none:
+        metrics, qc_by_sample = {}, {}
+    else:
+        metrics, qc_by_sample = resolve_inputs(args)
+        if metrics is None:
+            return 1
     samples = list(metrics.keys())
 
     all_keys: list[str] = ["sample"]
@@ -258,6 +263,10 @@ def main() -> int:
         if k not in seen:
             seen.add(k)
             all_keys.append(k)
+
+    if args.none:
+        for col in NOT_ASSESSED_DEFAULTS:
+            add_key(col)
 
     rows: list[dict[str, str]] = []
     n_qc = 0

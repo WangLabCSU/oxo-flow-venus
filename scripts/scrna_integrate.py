@@ -16,10 +16,14 @@ from pathlib import Path
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--clusters", nargs="+", required=True,
+    ap.add_argument("--clusters", nargs="*", default=[],
                     help="scrna_qc_cluster outputs (one per sample)")
+    ap.add_argument("--none", action="store_true",
+                    help="write a header-only table for a no-scRNA cohort")
     ap.add_argument("--output", required=True)
     args = ap.parse_args()
+    if not args.none and not args.clusters:
+        ap.error("--clusters is required unless --none is given")
 
     samples: dict[str, dict[str, str]] = {}
     marker_index: dict[str, set[str]] = {}

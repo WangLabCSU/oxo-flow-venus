@@ -106,7 +106,7 @@ environment = { pixi = "envs/report/pixi.toml" }
 # Detection-input result of an optional QC module; protect like the tcr
 # outputs so `clean` cannot silently delete it.
 protected_output = ["hla_qc/{pair_id}.consistency.tsv"]
-when = "config.run_hla_rna == 'true'"
+when = "config.run_neoantigen == 'true' && config.run_hla_rna == 'true'"
 shell = """
 mkdir -p hla_qc logs && \
 python {config.venus_tools}/hla_consistency.py \
@@ -162,7 +162,7 @@ log = "logs/hla_loh_{pair_id}.log"
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/hla/pixi.toml" }
-when = "config.run_hla_loh == 'true' && wildcard.control != ''"
+when = "config.run_neoantigen == 'true' && config.run_ascat == 'true' && config.run_hla_loh == 'true' && wildcard.control != ''"
 shell = """
 mkdir -p hla_loh/{pair_id} logs && \
 python {config.venus_tools}/hla_loh.py \

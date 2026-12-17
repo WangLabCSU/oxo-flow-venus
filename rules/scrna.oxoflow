@@ -205,3 +205,24 @@ python {config.venus_tools}/scrna_integrate.py \
     --output {output} \
     2> logs/scrna_integrate.log
 """
+
+# Companion of scrna_integrate for cohorts with no scRNA samples
+# (len(config.samples_scRNA) == 0): same output path, header-only table so
+# the report DAG stays resolvable without selecting a scRNA sample.
+[[rules]]
+name = "scrna_integrate_none"
+description = "Write header-only scRNA cohort summary (no scRNA samples)"
+input = []
+output = ["scrna/cohort_clusters.tsv"]
+protected_output = ["scrna/cohort_clusters.tsv"]
+threads = 2
+memory = "4G"
+environment = { pixi = "envs/report/pixi.toml" }
+when = "len(config.samples_scRNA) == 0"
+shell = """
+mkdir -p logs && \
+python {config.venus_tools}/scrna_integrate.py \
+    --none \
+    --output {output[0]} \
+    2> logs/scrna_integrate.log
+"""

@@ -25,6 +25,7 @@ log = "logs/vep_reannotate_{pair_id}.log"
 threads = 8
 memory = "32G"
 environment = { pixi = "envs/vep_perl/pixi.toml" }
+when = "config.run_neoantigen == 'true'"
 shell = """
 mkdir -p neoantigen/{pair_id} logs && \
 test -f {config.vep_plugins_dir}/Wildtype.pm && test -f {config.vep_plugins_dir}/Frameshift.pm || \
@@ -48,7 +49,7 @@ rm -f neoantigen/{pair_id}/vep_plugins.vcf
 [[rules]]
 name = "hla_type_dna"
 description = "SpecHLA HLA typing (8 classical loci) from WGS BAM"
-when = "wildcard.assay == 'wgs'"
+when = "config.run_neoantigen == 'true' && wildcard.assay == 'wgs'"
 input = [
     "bqsr/{sample}/{sample}.bqsr.bam",
     "bqsr/{sample}/{sample}.bqsr.bai",
@@ -89,6 +90,7 @@ output = ["ref/gene_symbols.tsv"]
 threads = 4
 memory = "8G"
 environment = { pixi = "envs/qc/pixi.toml" }
+when = "config.run_neoantigen == 'true'"
 shell = """
 mkdir -p ref && \
 echo -e "gene_id\\tsymbol" > {output} && \
@@ -125,7 +127,7 @@ awk -F'\\t' '$0 !~ /^#/ && $3 == "gene" { \
 [[rules]]
 name = "pvacseq_run"
 description = "pVACseq neoantigen prediction (MHC-I MHCflurry + MHC-II MHCnuggetsII/MixMHC2pred)"
-when = "config.tumor_only == 'true'"
+when = "config.run_neoantigen == 'true' && config.tumor_only == 'true'"
 input = [
     "neoantigen/{pair_id}/vep_plugins.vcf.gz",
     "hla/{experiment}.alleles.tsv",
@@ -200,7 +202,7 @@ cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.all_epitopes.tsv {out
 [[rules]]
 name = "pvacseq_run_paired"
 description = "pVACseq neoantigen prediction (MHC-I MHCflurry + MHC-II MHCnuggetsII/MixMHC2pred, matched normal)"
-when = "config.tumor_only != 'true' && wildcard.control != ''"
+when = "config.run_neoantigen == 'true' && config.tumor_only != 'true' && wildcard.control != ''"
 input = [
     "neoantigen/{pair_id}/vep_plugins.vcf.gz",
     "hla/{control}.alleles.tsv",
@@ -268,7 +270,7 @@ cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.all_epitopes.tsv {out
 [[rules]]
 name = "neoantigen_report"
 description = "Neoantigen burden + QC report (expression filter)"
-when = "config.tumor_only == 'true' && config.run_scrna_corr != 'true'"
+when = "config.run_neoantigen == 'true' && config.tumor_only == 'true' && config.run_scrna_corr != 'true'"
 input = [
     "neoantigen/{pair_id}/all_epitopes.tsv",
     "neoantigen/{pair_id}/all_epitopes.class2.tsv",
@@ -313,7 +315,7 @@ python {config.venus_tools}/neoantigen_report.py \
 [[rules]]
 name = "neoantigen_report_paired"
 description = "Neoantigen burden + QC report (paired cohort, expression filter)"
-when = "config.tumor_only != 'true' && config.run_scrna_corr != 'true'"
+when = "config.run_neoantigen == 'true' && config.tumor_only != 'true' && config.run_scrna_corr != 'true'"
 input = [
     "neoantigen/{pair_id}/all_epitopes.tsv",
     "neoantigen/{pair_id}/all_epitopes.class2.tsv",
@@ -369,7 +371,7 @@ python {config.venus_tools}/neoantigen_report.py \
 [[rules]]
 name = "pvacfuse_run_paired"
 description = "pVACfuse MHC-I fusion neoantigen prediction from Manta SV (paired)"
-when = "wildcard.control != ''"
+when = "config.run_neoantigen == 'true' && wildcard.control != ''"
 input = [
     "deliver/{pair_id}.sv.vcf.gz",
     "{config.gencode_gtf}",
@@ -423,7 +425,7 @@ printf 'fusion_id\tnote\\n\\tNo processable fusions from Manta SV (pvacfuse wrot
 [[rules]]
 name = "pvacfuse_run_tumoronly"
 description = "pVACfuse MHC-I fusion neoantigen prediction from Manta candidateSV (tumor-only)"
-when = "wildcard.control == ''"
+when = "config.run_neoantigen == 'true' && wildcard.control == ''"
 input = [
     "deliver/{pair_id}.sv.candidate.vcf.gz",
     "{config.gencode_gtf}",
@@ -492,7 +494,7 @@ printf 'fusion_id\\tnote\\n\\tNo processable fusions from Manta candidateSV (pva
 [[rules]]
 name = "scrna_corroboration"
 description = "Per-gene %positive of neoantigen candidates in the pair's filter_feature.h5ad"
-when = "config.tumor_only == 'true' && config.run_scrna_corr == 'true'"
+when = "config.run_neoantigen == 'true' && config.tumor_only == 'true' && config.run_scrna_corr == 'true'"
 input = [
     "scrna/count/{pair_id}/outs/filter_feature.h5ad",
     "neoantigen/{pair_id}/filtered.tsv",
@@ -521,7 +523,7 @@ python {config.venus_tools}/scrna_corroboration.py \
 [[rules]]
 name = "neoantigen_report_scrna"
 description = "Neoantigen burden + QC report (expression filter + scRNA corroboration)"
-when = "config.tumor_only == 'true' && config.run_scrna_corr == 'true'"
+when = "config.run_neoantigen == 'true' && config.tumor_only == 'true' && config.run_scrna_corr == 'true'"
 input = [
     "neoantigen/{pair_id}/all_epitopes.tsv",
     "neoantigen/{pair_id}/all_epitopes.class2.tsv",
