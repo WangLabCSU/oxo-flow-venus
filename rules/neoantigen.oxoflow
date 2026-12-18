@@ -265,8 +265,9 @@ cp neoantigen/{pair_id}/run/MHC_Class_I/{experiment}.MHC_I.all_epitopes.tsv {out
 # neoantigen_report_paired writes the SAME three output paths for a cohort
 # with matched normals, with --mode paired and HLA read from the matched
 # normal table (hla/{control}.alleles.tsv). Paired cohorts whose
-# run_scrna_corr is on are NOT wired in P0 (the scRNA corroboration rule is
-# tumor-only-gated); leave a paired-cohort run_scrna_corr=false.
+# run_scrna_corr is on use neoantigen_report_scrna_paired (paired twin of
+# neoantigen_report_scrna), so all four combinations of tumor_only x
+# run_scrna_corr have exactly one producing rule.
 [[rules]]
 name = "neoantigen_report"
 description = "Neoantigen burden + QC report (expression filter)"
@@ -310,8 +311,8 @@ python {config.venus_tools}/neoantigen_report.py \
 # Paired twin of neoantigen_report: same three output paths, complementary
 # gate. --mode paired flips the summary's provenance caveat to the matched-
 # normal wording and reads HLA from the matched normal table.
-# run_scrna_corr is expected false in paired cohorts (see note above), so no
-# scrna twin is provided.
+# run_scrna_corr pairs with neoantigen_report_scrna_paired (see comment
+# above), so all four tumor_only x run_scrna_corr combinations are covered.
 [[rules]]
 name = "neoantigen_report_paired"
 description = "Neoantigen burden + QC report (paired cohort, expression filter)"
@@ -494,7 +495,7 @@ printf 'fusion_id\\tnote\\n\\tNo processable fusions from Manta candidateSV (pva
 [[rules]]
 name = "scrna_corroboration"
 description = "Per-gene %positive of neoantigen candidates in the pair's filter_feature.h5ad"
-when = "config.run_neoantigen == 'true' && config.tumor_only == 'true' && config.run_scrna_corr == 'true'"
+when = "config.run_neoantigen == 'true' && config.run_scrna_corr == 'true'"
 input = [
     "scrna/count/{pair_id}/outs/filter_feature.h5ad",
     "neoantigen/{pair_id}/filtered.tsv",
@@ -554,6 +555,53 @@ python {config.venus_tools}/neoantigen_report.py \
     --scrna-corr {input[6]} \
     --patient {pair_id} \
     --mode tumor_only \
+    --predictors '{config.neo_predictors}' \
+    --strong-nm {config.neo_binding_nm} \
+    --out-candidates {output[0]} \
+    --out-summary {output[1]} \
+    --out-md {output[2]} \
+    2> {log}
+"""
+
+# Paired twin of neoantigen_report_scrna: same three output paths,
+# complementary gate (tumor_only != 'true'). Inputs are
+# neoantigen_report_paired's six inputs (HLA from the matched normal
+# table hla/{control}.alleles.tsv) plus the corroboration TSV at [6],
+# passed as --scrna-corr; --mode paired.
+[[rules]]
+name = "neoantigen_report_scrna_paired"
+description = "Neoantigen burden + QC report (paired cohort, expression filter + scRNA corroboration)"
+when = "config.run_neoantigen == 'true' && config.tumor_only != 'true' && config.run_scrna_corr == 'true'"
+input = [
+    "neoantigen/{pair_id}/all_epitopes.tsv",
+    "neoantigen/{pair_id}/all_epitopes.class2.tsv",
+    "hla/{control}.alleles.tsv",
+    "neoantigen/{pair_id}/alleles.txt",
+    "rna/counts/{pair_id}-TR.featurecounts.txt",
+    "ref/gene_symbols.tsv",
+    "scrna_corr/{pair_id}.tsv",
+]
+output = [
+    "neoantigen/{pair_id}.candidates.tsv",
+    "neoantigen/{pair_id}.summary.tsv",
+    "neoantigen/{pair_id}.report.md",
+]
+log = "logs/neoantigen_report_{pair_id}.log"
+threads = 2
+memory = "8G"
+environment = { pixi = "envs/qc/pixi.toml" }
+shell = """
+python {config.venus_tools}/neoantigen_report.py \
+    --pvac-tsv {input[0]} \
+    --all-epitopes \
+    --pvac-tsv-class2 {input[1]} \
+    --hla-tsv {input[2]} \
+    --usable-alleles {input[3]} \
+    --counts {input[4]} \
+    --gene-map {input[5]} \
+    --scrna-corr {input[6]} \
+    --patient {pair_id} \
+    --mode paired \
     --predictors '{config.neo_predictors}' \
     --strong-nm {config.neo_binding_nm} \
     --out-candidates {output[0]} \

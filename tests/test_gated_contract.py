@@ -66,6 +66,7 @@ GATED_RULES = {
         "pvacfuse_run_tumoronly",
         "scrna_corroboration",
         "neoantigen_report_scrna",
+        "neoantigen_report_scrna_paired",
         "hla_dna_rna_qc",
         "hla_loh",
         "hla_loh_cohort",
@@ -80,12 +81,29 @@ COMPANIONS = {
     "scrna_metrics_cohort": "scrna_metrics_cohort_none",
     "neoantigen_cohort": "neoantigen_cohort_none",
     "wgs_verifybamid2": "wgs_verifybamid2_notrun",
+    "msi_cohort": "msi_cohort_tumoronly",
+    "clinical_cohort": "clinical_cohort_none",
+    "ecdna_cohort": "ecdna_cohort_none",
+    "cohort_tables": "cohort_tables_none",
+    "rna_qc_summary": "rna_qc_summary_none",
+    "rna_fusion_cohort": "rna_fusion_cohort_none",
+    "wgs_alignqc_summary": "wgs_alignqc_summary_nodna",
+}
+
+# Groups whose 4-way partition holds ONLY when the module gate itself is on
+# (they are downstream of pvacseq_run / pvacseq_run_paired, which exist only
+# when run_neoantigen == 'true'; with the gate off there is deliberately no
+# producer for these per-pair tables).
+ONLY_WHEN = {
+    "neoantigen/{pair_id}.candidates.tsv": "run_neoantigen",
+    "neoantigen/{pair_id}.summary.tsv": "run_neoantigen",
+    "neoantigen/{pair_id}.report.md": "run_neoantigen",
 }
 
 # Every shared-output group affected by the gates/companions. For each
 # assignment of the referenced config flags/list lengths/wildcard values,
 # exactly one rule must be active (or zero for non-WGS samples in the WGS
-# VerifyBamID2 pair).
+# VerifyBamID2 pair; or zero when ONLY_WHEN[out] gate is off).
 SHARED_GROUPS = {
     "ecdna/{pair_id}/{pair_id}_ecDNA_counts.tsv":
         ["ampliconsuite", "ampliconsuite_notrun"],
@@ -113,6 +131,33 @@ SHARED_GROUPS = {
         ["wgs_verifybamid2", "wgs_verifybamid2_notrun"],
     "qc/alignqc/{sample}.Ancestry":
         ["wgs_verifybamid2", "wgs_verifybamid2_notrun"],
+    "report/msi_cohort.tsv":
+        ["msi_cohort", "msi_cohort_tumoronly"],
+    "neoantigen/{pair_id}.candidates.tsv":
+        ["neoantigen_report", "neoantigen_report_paired",
+         "neoantigen_report_scrna", "neoantigen_report_scrna_paired"],
+    "neoantigen/{pair_id}.summary.tsv":
+        ["neoantigen_report", "neoantigen_report_paired",
+         "neoantigen_report_scrna", "neoantigen_report_scrna_paired"],
+    "neoantigen/{pair_id}.report.md":
+        ["neoantigen_report", "neoantigen_report_paired",
+         "neoantigen_report_scrna", "neoantigen_report_scrna_paired"],
+    "report/clinical_cohort.tsv":
+        ["clinical_cohort", "clinical_cohort_none"],
+    "report/clinical_therapies_cohort.tsv":
+        ["clinical_cohort", "clinical_cohort_none"],
+    "report/cohort_ecdna.tsv":
+        ["ecdna_cohort", "ecdna_cohort_none"],
+    "report/ecdna_genes.tsv":
+        ["ecdna_cohort", "ecdna_cohort_none"],
+    "report/cohort_summary.tsv":
+        ["cohort_tables", "cohort_tables_none"],
+    "rna/qc/rna_qc_summary.tsv":
+        ["rna_qc_summary", "rna_qc_summary_none"],
+    "report/fusion_screen_cohort.tsv":
+        ["rna_fusion_cohort", "rna_fusion_cohort_none"],
+    "qc/alignqc/wgs_alignqc_summary.tsv":
+        ["wgs_alignqc_summary", "wgs_alignqc_summary_nodna"],
 }
 
 CONFIG_DOMAIN = {
@@ -212,6 +257,9 @@ class GatedContract(unittest.TestCase):
                     if out.startswith("qc/alignqc/{sample}.selfSM") or \
                             out.startswith("qc/alignqc/{sample}.Ancestry"):
                         want = 1 if wild.get("assay") == "wgs" else 0
+                    elif out in ONLY_WHEN and \
+                            cfg.get(ONLY_WHEN[out]) != "true":
+                        want = 0
                     else:
                         want = 1
                     self.assertEqual(
@@ -263,6 +311,106 @@ class GatedContract(unittest.TestCase):
             self.assertEqual(
                 Path(out3).read_text().strip(),
                 "sample\tn_cells\tn_clusters\tclusters\ttop_markers")
+
+            out4 = os.path.join(td, "star.tsv")
+            proc = subprocess.run(
+                [sys.executable, os.path.join(REPO, "scripts",
+                                              "summarize_star_logs.py"),
+                 "--none", "--output", out4],
+                capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            lines = Path(out4).read_text().splitlines()
+            self.assertEqual(len(lines), 1)
+            self.assertEqual(lines[0], "\t".join([
+                "sample", "total_reads", "uniquely_mapped_pct",
+                "uniquely_mapped", "multi_mapped_pct",
+                "unmapped_too_short_pct", "avg_mapped_length",
+                "splices_total", "mismatch_rate_pct", "insertion_rate",
+                "deletion_rate"]))
+
+            c1 = os.path.join(td, "ecdna_counts.tsv")
+            c2 = os.path.join(td, "ecdna_genes.tsv")
+            proc = subprocess.run(
+                [sys.executable, os.path.join(REPO, "scripts",
+                                              "collect_ecdna.py"),
+                 "--none", "--counts-output", c1, "--genes-output", c2],
+                capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(Path(c1).read_text().strip(),
+                             "sample\tecDNA_count")
+            self.assertTrue(Path(c2).read_text().splitlines()[0].startswith(
+                "sample\tamplicon\tclassification\tgene"))
+
+            out5 = os.path.join(td, "cohort.tsv")
+            proc = subprocess.run(
+                [sys.executable, os.path.join(REPO, "scripts",
+                                              "cohort_tables.py"),
+                 "--none", "--output", out5],
+                capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(Path(out5).read_text().strip(), "sample")
+
+            # collect_alignqc.py has no --none flag: an empty --inputs list
+            # must still emit the full COLUMNS header (same schema as rows)
+            out6 = os.path.join(td, "alignqc.tsv")
+            sys.path.insert(0, os.path.join(REPO, "scripts"))
+            import collect_alignqc as ca
+            proc = subprocess.run(
+                [sys.executable, os.path.join(REPO, "scripts",
+                                              "collect_alignqc.py"),
+                 "--inputs", "--output", out6],
+                capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(Path(out6).read_text().strip(),
+                             "\t".join(ca.COLUMNS))
+
+            # collect_fusion.py with no inputs must emit the fusion_screen.py
+            # producer schema (16 columns), not a bare `sample` header
+            import fusion_screen as fs
+            out7 = os.path.join(td, "fusion.tsv")
+            proc = subprocess.run(
+                [sys.executable, os.path.join(REPO, "scripts",
+                                              "collect_fusion.py"),
+                 "--inputs", "--output", out7],
+                capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(Path(out7).read_text().strip(),
+                             "\t".join(fs.COLUMNS))
+
+            # nodna shell printf must match collect_alignqc.COLUMNS exactly
+            nodna = RULES["wgs_alignqc_summary_nodna"]["shell"]
+            m = re.search(r"printf '([^']+)'", nodna)
+            self.assertIsNotNone(m)
+            self.assertEqual(m.group(1).replace(chr(92) + "t", "\t"),
+                             "\t".join(ca.COLUMNS) + "\n")
+
+            # clinical_cohort.py needs pandas; check only when importable
+            try:
+                import pandas  # noqa: F401
+            except ImportError:
+                pandas = None
+            if pandas is not None:
+                cb = os.path.join(td, "clinical.tsv")
+                ct = os.path.join(td, "therapies.tsv")
+                proc = subprocess.run(
+                    [sys.executable, os.path.join(REPO, "scripts",
+                                                  "clinical_cohort.py"),
+                     "--none", "--out", cb, "--therapies-out", ct],
+                    capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(Path(cb).read_text().splitlines()[0],
+                                 "\t".join([
+                                     "pair_id", "class", "biomarker",
+                                     "amp_tier", "detail", "evidence",
+                                     "therapies_civic", "clinvar_sig",
+                                     "caveat", "civic_diseases",
+                                     "evidence_types", "nmpa_key"]))
+                self.assertEqual(Path(ct).read_text().splitlines()[0],
+                                 "\t".join([
+                                     "pair_id", "biomarker", "therapy",
+                                     "target_or_context",
+                                     "region_or_approval", "line_or_level",
+                                     "requires", "source", "kb_tag"]))
 
     def test_ecdna_not_run_report_text(self):
         with tempfile.TemporaryDirectory() as td:

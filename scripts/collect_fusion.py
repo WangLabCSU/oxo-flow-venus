@@ -12,6 +12,8 @@ import argparse
 import csv
 import sys
 
+from fusion_screen import COLUMNS
+
 PRIORITY = {"panel_hit_single_read": 0, "panel_hit": 0}
 
 
@@ -45,9 +47,9 @@ def main() -> int:
 
     rows.sort(key=sort_key)
     if not columns:
-        # empty cohort (no bulkRNA group): keep the table resolvable with the
-        # canonical schema so downstream joins/report columns exist
-        columns = ["sample"]
+        # empty cohort (no bulkRNA group): emit the producer's own schema so
+        # the header-only table matches fusion_screen.py exactly
+        columns = list(COLUMNS)
     with open(args.output, "w", newline="") as out:
         w = csv.DictWriter(out, fieldnames=columns, delimiter="\t",
                            extrasaction="ignore")

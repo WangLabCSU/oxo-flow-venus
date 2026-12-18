@@ -53,11 +53,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
         "--inputs",
-        nargs="+",
-        required=True,
+        nargs="*",
+        default=[],
         help="module tables: RNA QC, scRNA metrics, ASCAT/MSI cohort tables, "
         "per-pair TMB tables",
     )
+    ap.add_argument("--none", action="store_true",
+                    help="write a header-only table for a zero-pair cohort")
     ap.add_argument(
         "--suffixes",
         default="TD,B,TR",
@@ -66,6 +68,13 @@ def main() -> int:
     )
     ap.add_argument("--output", required=True)
     args = ap.parse_args()
+
+    if args.none:
+        with open(args.output, "w", newline="") as out:
+            out.write("sample\n")
+        print(f"[cohort_tables] zero-pair cohort: header-only -> {args.output}",
+              file=sys.stderr)
+        return 0
 
     groups: dict[str, list[str]] = {
         "rna": [], "wgs": [], "sc": [], "ascat": [], "ecdna": [],

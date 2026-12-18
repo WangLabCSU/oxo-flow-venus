@@ -331,9 +331,10 @@ python {config.venus_tools}/collect_alignqc.py \
 """
 
 # Companion to wgs_alignqc_summary for cohorts with NO DNA samples
-# (config.has_dna == 'false'). Shares the same output/protected_output, carries
-# an explicit empty input list, and writes the header-only table (columns match
-# COLUMNS in scripts/collect_alignqc.py) so the report chain stays resolvable.
+# (config.has_dna != 'true' or an empty samples_DNA list). Shares the same
+# output/protected_output, carries an explicit empty input list, and writes
+# the header-only table (columns match COLUMNS in scripts/collect_alignqc.py)
+# so the report chain stays resolvable.
 [[rules]]
 name = "wgs_alignqc_summary_nodna"
 description = "Write header-only WGS alignment QC cohort table (no-DNA cohort)"
@@ -344,7 +345,7 @@ log = "logs/wgs_alignqc_summary.log"
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
-when = "config.has_dna == 'false'"
+when = "config.has_dna != 'true' || len(config.samples_DNA) == 0"
 shell = """
 mkdir -p qc/alignqc logs && \
 printf 'sample\ttotal_reads\tmapped_pct\tduplicate_pct\tinsert_size_median\tinsert_size_average\tinsert_size_stdev\tgc_pct\tmean_depth\tcoverage_10x_pct\tcoverage_20x_pct\tsex_x_ratio\tsex_y_ratio\tpredicted_sex\tcontamination_freemix\tcontamination_chipmix\tcontamination_snp_count\tcontamination_read_count\tcontamination_avg_dp\n' \
