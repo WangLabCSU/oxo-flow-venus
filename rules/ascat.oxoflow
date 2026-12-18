@@ -54,7 +54,7 @@ protected_output = [
 threads = 22
 memory = "64G"
 environment = { pixi = "envs/ascat/pixi.toml" }
-when = "wildcard.control != ''"
+when = "config.run_ascat == 'true' && wildcard.control != ''"
 shell = """
 mkdir -p ascat/{pair_id} logs && \
 Rscript {input[2]} \
@@ -99,7 +99,7 @@ protected_output = ["ascat/cohort_ascat.tsv"]
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
-when = "config.tumor_only != 'true' && len(config.pairs_list) > 0"
+when = "config.run_ascat == 'true' && config.tumor_only != 'true' && len(config.pairs_list) > 0"
 shell = """
 mkdir -p ascat logs && \
 python {config.venus_tools}/collect_ascat.py \
@@ -131,5 +131,29 @@ mkdir -p ascat logs && \
 printf 'pair\tsample\tpurity\tploidy\tpsi\taberrant_cell_fraction\tgoodness_of_fit\tnon_aberrant\tfailed\tn_segments\n' \
     > ascat/cohort_ascat.tsv && \
 printf '[ascat_cohort_tumoronly] tumor-only cohort: header-only table (ASCAT needs a matched normal)\n' \
+    > logs/ascat_cohort.log
+"""
+
+# Companion of ascat_cohort for run_ascat=false (ASCAT reference bundle
+# absent or module disabled) in a non-tumor-only cohort: same output path,
+# header-only columns, so cohort_tables / clinical_report keep a resolvable
+# input. The tumor-only companion above wins when config.tumor_only is true;
+# the complement condition covers a paired cohort with zero pairs too.
+[[rules]]
+name = "ascat_cohort_notrun"
+description = "Write header-only ASCAT cohort table (ASCAT module disabled)"
+input = []
+output = ["ascat/cohort_ascat.tsv"]
+# Keep: same shared output path as ascat_cohort — report-facing.
+protected_output = ["ascat/cohort_ascat.tsv"]
+threads = 2
+memory = "4G"
+environment = { pixi = "envs/report/pixi.toml" }
+when = "config.tumor_only != 'true' && (config.run_ascat != 'true' || len(config.pairs_list) == 0)"
+shell = """
+mkdir -p ascat logs && \
+printf 'pair\tsample\tpurity\tploidy\tpsi\taberrant_cell_fraction\tgoodness_of_fit\tnon_aberrant\tfailed\tn_segments\n' \
+    > ascat/cohort_ascat.tsv && \
+printf '[ascat_cohort_notrun] header-only table (ASCAT disabled or no pairs)\n' \
     > logs/ascat_cohort.log
 """

@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- **Heavy-module opt-out gates and header-only report companions.**
+  `run_ecdna`, `run_neoantigen`, `run_ascat` and `run_verifybamid2` (all
+  default `"true"`, preserving the production plan) disable their
+  reference-heavy producers when set to `"false"` via `--arg`;
+  complementary companion rules (`ampliconsuite_notrun`,
+  `ascat_cohort_notrun`, `neoantigen_cohort_none`,
+  `wgs_verifybamid2_notrun`, and the existing `hla_loh_cohort_none`
+  extended) write the same declared output paths as header-only tables or
+  not-run markers, so the report DAG stays resolvable and the clinical report
+  renders explicit not-run text. No-scRNA cohorts get `scrna_integrate_none`
+  and `scrna_metrics_cohort_none` companions; `collect_neoantigen.py`,
+  `scrna_metrics.py` and `scrna_integrate.py` accept empty/`--none` inputs to
+  emit header-only tables. Static contract tests live in
+  `tests/test_gated_contract.py`.
 - **N13 scRNA doublet + ambient-RNA QC is now measured, not disclosed**
   (`scrna_qc_doublet` rule in `rules/scrna.oxoflow`, env `envs/scrna_qc`,
   script `scripts/scrna_qc_doublet.R`). Per sample it runs scDblFinder on the
@@ -43,6 +57,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   New test `test_missing_qc_file_listed_keeps_markers`.
 
 ### Changed
+- **Disk-pressure guard thresholds lowered** from `5T`/`2T` to `100G`/`20G`
+  (`reclaim_free_disk`/`min_free_disk` in `venus.oxoflow [engine]`): the old
+  floor aborted every run on smaller shared volumes (e.g. ~170G free) and
+  could not be overridden by a profile or `--arg`. Cohorts on large shared
+  production volumes can raise both values in their cohort file.
 - **Fleet-conformance: path defaults are now relative placeholders.** Every
   absolute `/home/data/...` value in `venus.oxoflow [config]` is rewritten to a
   relative `refdata/<name>` placeholder, and the gated contract is documented

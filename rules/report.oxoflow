@@ -96,6 +96,28 @@ python {config.venus_tools}/scrna_metrics.py \
     2> logs/scrna_metrics.log
 """
 
+# Companion of scrna_metrics_cohort for cohorts with no scRNA samples:
+# same output path, header-only table with the script's fixed default
+# columns so cohort_tables / clinical_report stay resolvable.
+[[rules]]
+name = "scrna_metrics_cohort_none"
+description = "Write header-only scRNA metrics cohort table (no scRNA samples)"
+input = []
+output = ["report/scrna_metrics.tsv"]
+protected_output = ["report/scrna_metrics.tsv"]
+threads = 2
+memory = "4G"
+environment = { pixi = "envs/report/pixi.toml" }
+when = "len(config.samples_scRNA) == 0"
+shell = """
+mkdir -p report logs && \
+python {config.venus_tools}/scrna_metrics.py \
+    --none \
+    --output {output[0]} \
+    2> logs/scrna_metrics.log
+"""
+
+
 # Cohort MSI table. MSIsensor v1.3.0 has a uint16 rank bug in calculateFDR:
 # above 65,535 sites the reported unstable-site count saturates (Pt09 hits
 # exactly 65,535). collect_msi.py recomputes a proper Benjamini-Hochberg FDR
@@ -254,7 +276,7 @@ protected_output = ["report/neoantigen_cohort.tsv"]
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
-when = "len(config.pairs_list) > 0"
+when = "config.run_neoantigen == 'true' && len(config.pairs_list) > 0"
 shell = """
 mkdir -p report logs && \
 python {config.venus_tools}/collect_neoantigen.py \
@@ -263,12 +285,33 @@ python {config.venus_tools}/collect_neoantigen.py \
     2> logs/neoantigen_cohort.log
 """
 
+# Companion of neoantigen_cohort for run_neoantigen=false (or a zero-pair
+# cohort): same output path, header-only table from the same collector so
+# clinical_report / icb_linkage_page / msi_frameshift_page stay resolvable.
+[[rules]]
+name = "neoantigen_cohort_none"
+description = "Write header-only neoantigen cohort table (neoantigen module disabled)"
+input = []
+output = ["report/neoantigen_cohort.tsv"]
+protected_output = ["report/neoantigen_cohort.tsv"]
+threads = 2
+memory = "4G"
+environment = { pixi = "envs/report/pixi.toml" }
+when = "config.run_neoantigen != 'true' || len(config.pairs_list) == 0"
+shell = """
+mkdir -p report logs && \
+python {config.venus_tools}/collect_neoantigen.py \
+    --output {output[0]} \
+    2> logs/neoantigen_cohort.log
+"""
+
 # Cohort HLA-LOH table (venus#31 P1). Pivots the per-pair spechla-loh calls
 # (hla_loh/{pair_id}.loh.tsv) to one row per patient, keeping class-I
 # (HLA-A/-B/-C) and class-II loss separate. The hla_loh rule is itself gated
-# on a matched normal (wildcard.control != '') AND run_hla_loh, so a
-# tumor-only or LOH-off cohort has no per-pair tables to collect; the
-# companion rule hla_loh_cohort_none writes the header-only table (twin of
+# on a matched normal (wildcard.control != ''), run_hla_loh, run_neoantigen
+# and run_ascat, so a tumor-only, LOH-off, neoantigen-off, ascat-off or
+# zero-pair cohort has no per-pair tables to collect; the companion rule
+# hla_loh_cohort_none writes the header-only table (twin of
 # msi_cohort_tumoronly) so icb_linkage always sees report/hla_loh_cohort.tsv.
 [[rules]]
 name = "hla_loh_cohort"
@@ -282,7 +325,7 @@ protected_output = ["report/hla_loh_cohort.tsv"]
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
-when = "config.run_hla_loh == 'true' && config.tumor_only != 'true' && len(config.pairs_list) > 0"
+when = "config.run_neoantigen == 'true' && config.run_ascat == 'true' && config.run_hla_loh == 'true' && config.tumor_only != 'true' && len(config.pairs_list) > 0"
 shell = """
 mkdir -p report logs && \
 python {config.venus_tools}/collect_hla_loh.py \
@@ -292,9 +335,10 @@ python {config.venus_tools}/collect_hla_loh.py \
 """
 
 # Complement of hla_loh_cohort: no per-pair LOH tables exist (tumor-only
-# cohort, or HLA-LOH not enabled), so write the header-only table that keeps
-# icb_linkage alive. Reuses the SAME collector with no --inputs so the header
-# can never drift from the producing rule.
+# cohort, HLA-LOH not enabled, run_neoantigen=false, run_ascat=false, or no
+# pairs), so write the header-only table that keeps icb_linkage alive. Reuses
+# the SAME collector with no --inputs so the header can never drift from the
+# producing rule.
 [[rules]]
 name = "hla_loh_cohort_none"
 description = "Write header-only HLA-LOH cohort table (no per-pair LOH calls)"
@@ -305,7 +349,7 @@ protected_output = ["report/hla_loh_cohort.tsv"]
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
-when = "config.run_hla_loh != 'true' || config.tumor_only == 'true'"
+when = "config.run_neoantigen != 'true' || config.run_ascat != 'true' || config.run_hla_loh != 'true' || config.tumor_only == 'true' || len(config.pairs_list) == 0"
 shell = """
 mkdir -p report logs && \
 python {config.venus_tools}/collect_hla_loh.py \

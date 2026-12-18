@@ -9,7 +9,9 @@ description = "ecDNA / focal amplification reconstruction with AmpliconSuite (CN
 # (~60x WGS: 601.9s total, 0 amplicons — see docs/20261022-ampliconsuite-ecdna-survey.md).
 #
 # Input is the BQSR BAM only — no matched-normal dependency — so the rule
-# instantiates in BOTH paired and tumor-only cohorts (no when-gate).
+# instantiates in BOTH paired and tumor-only cohorts when run_ecdna is true;
+# when run_ecdna=false, ampliconsuite_notrun writes the same declared outputs
+# as header-only/not-run markers.
 # The suite's internal CNVkit tumor-only step consumes the AA_DATA_REPO
 # reference set (AA_DATA_REPO/hg38/GRCh38_CNVkit_median_autosome.hg38.cnn
 # style prebuilt references), the same lineage as config.cnv_reference.
@@ -78,6 +80,7 @@ protected_output = [
 threads = 16
 memory = "64G"
 environment = { pixi = "envs/amplicon/pixi.toml" }
+when = "config.run_ecdna == 'true'"
 shell = """
 rm -rf ecdna/{pair_id} && mkdir -p ecdna/{pair_id} logs && \
 export AA_DATA_REPO={config.aa_data_repo} && \
@@ -100,4 +103,44 @@ cp ecdna/{pair_id}/{pair_id}_classification/{pair_id}_feature_basic_properties.t
 cp ecdna/{pair_id}/{pair_id}_classification/{pair_id}_amplicon_classification_profiles.tsv ecdna/{pair_id}/ && \
 cp ecdna/{pair_id}/{pair_id}_classification/{pair_id}_result_table.tsv ecdna/{pair_id}/ && \
 mv ecdna/{pair_id}/{pair_id}_finish_flag.txt ecdna/{pair_id}/.suite_finished
+"""
+
+# Companion for run_ecdna=false: AmpliconSuite/AmpliconArchitect reference
+# data is not present (or the operator disabled the module). Writes the same
+# declared outputs as header-only TSVs + a not-run finish marker so
+# ecdna_cohort and clinical_cnv_genes keep a resolvable input; the report
+# renders ecDNA as not run (empty cohort table) instead of failing the DAG.
+[[rules]]
+name = "ampliconsuite_notrun"
+description = "Header-only AmpliconSuite outputs (ecDNA module disabled)"
+input = []
+output = [
+    "ecdna/{pair_id}/{pair_id}_ecDNA_counts.tsv",
+    "ecdna/{pair_id}/{pair_id}_gene_list.tsv",
+    "ecdna/{pair_id}/{pair_id}_feature_basic_properties.tsv",
+    "ecdna/{pair_id}/{pair_id}_amplicon_classification_profiles.tsv",
+    "ecdna/{pair_id}/{pair_id}_result_table.tsv",
+    "ecdna/{pair_id}/.suite_finished",
+]
+protected_output = [
+    "ecdna/{pair_id}/{pair_id}_ecDNA_counts.tsv",
+    "ecdna/{pair_id}/{pair_id}_gene_list.tsv",
+    "ecdna/{pair_id}/{pair_id}_feature_basic_properties.tsv",
+    "ecdna/{pair_id}/{pair_id}_amplicon_classification_profiles.tsv",
+    "ecdna/{pair_id}/{pair_id}_result_table.tsv",
+    "ecdna/{pair_id}/.suite_finished",
+]
+threads = 1
+memory = "1G"
+environment = { pixi = "envs/report/pixi.toml" }
+when = "config.run_ecdna != 'true'"
+shell = """
+mkdir -p ecdna/{pair_id} logs && \
+printf '#sample\tecDNA_count\tecdna_genes\n' > ecdna/{pair_id}/{pair_id}_ecDNA_counts.tsv && \
+printf 'sample_name\tamplicon_number\tfeature\tgene\tgene_cn\ttruncated\tis_canonical_oncogene\n' > ecdna/{pair_id}/{pair_id}_gene_list.tsv && \
+printf 'feature\tnote\n' > ecdna/{pair_id}/{pair_id}_feature_basic_properties.tsv && \
+printf 'Feature ID\tClassification\tSample Name\tAmplicon Number\n' > ecdna/{pair_id}/{pair_id}_result_table.tsv && \
+printf 'amplicon_number\tnote\n' > ecdna/{pair_id}/{pair_id}_amplicon_classification_profiles.tsv && \
+printf '[ampliconsuite_notrun] run_ecdna=false: AmpliconSuite not executed\n' > ecdna/{pair_id}/.suite_finished && \
+printf '[ampliconsuite_notrun] run_ecdna=false\n' > logs/ampliconsuite_notrun_{pair_id}.log
 """

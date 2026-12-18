@@ -9,11 +9,12 @@ description = "RNA-side HLA typing (arcasHLA), SpecHLA-vs-arcasHLA typing consis
 #   - hla_type_rna is gated by config.run_hla_rna (mirrors the run_tcr gate of
 #     tcr_from_rna — an opt-in bulk-RNA module, off by default);
 #   - hla_dna_rna_qc only fires for pairs that have BOTH layers: it consumes
-#     hla/{experiment}.alleles.tsv (always produced by hla_type_dna on WGS
-#     pairs) and hla_rna/{pair_id}-TR/... (only produced when run_hla_rna is
-#     on), so the join rule is expand_inputs-gated and simply not scheduled
-#     otherwise. No complementary header-only rule is needed because nothing
-#     downstream consumes this QC table (it is a terminal artifact).
+#     hla/{experiment}.alleles.tsv (produced by hla_type_dna on WGS pairs when
+#     run_neoantigen is true) and hla_rna/{pair_id}-TR/... (only produced when
+#     run_hla_rna is on), so the join rule requires both run_hla_rna and
+#     run_neoantigen and is simply not scheduled otherwise. No complementary
+#     header-only rule is needed because nothing downstream consumes this QC
+#     table (it is a terminal artifact).
 #
 # RNA sample naming: "{pair_id}-TR" is the cohort convention (same one
 # neoantigen_report documents); cohorts deviating from it should extend the
@@ -106,7 +107,7 @@ environment = { pixi = "envs/report/pixi.toml" }
 # Detection-input result of an optional QC module; protect like the tcr
 # outputs so `clean` cannot silently delete it.
 protected_output = ["hla_qc/{pair_id}.consistency.tsv"]
-when = "config.run_hla_rna == 'true'"
+when = "config.run_neoantigen == 'true' && config.run_hla_rna == 'true'"
 shell = """
 mkdir -p hla_qc logs && \
 python {config.venus_tools}/hla_consistency.py \
@@ -137,9 +138,10 @@ python {config.venus_tools}/hla_consistency.py \
 #     (LOH=Y iff allele copy ratios differ AND het SNPs >= -C, default 5).
 # Purity/ploidy come from the ASCAT fit, so this rule is paired-cohort only
 # (when = control != '') and additionally gated by run_hla_loh (opt-in, same
-# string-flag convention as run_tcr/run_hla_rna) because spechla-loh is NOT
-# auto-invoked by SpecHLA and its LOH calls on tumor-only organoid DNA carry
-# the same purity/ploidy uncertainty as the typing itself.
+# string-flag convention as run_tcr/run_hla_rna), run_neoantigen (SpecHLA
+# allele tables come from hla_type_dna) and run_ascat (ASCAT purity_ploidy);
+# spechla-loh is NOT auto-invoked by SpecHLA and its LOH calls on tumor-only
+# organoid DNA carry the same purity/ploidy uncertainty as the typing itself.
 [[rules]]
 name = "hla_loh"
 description = "HLA-LOH via spechla-loh (SpecHLA built-in) with ASCAT purity/ploidy"
@@ -162,7 +164,7 @@ log = "logs/hla_loh_{pair_id}.log"
 threads = 2
 memory = "4G"
 environment = { pixi = "envs/hla/pixi.toml" }
-when = "config.run_hla_loh == 'true' && wildcard.control != ''"
+when = "config.run_neoantigen == 'true' && config.run_ascat == 'true' && config.run_hla_loh == 'true' && wildcard.control != ''"
 shell = """
 mkdir -p hla_loh/{pair_id} logs && \
 python {config.venus_tools}/hla_loh.py \

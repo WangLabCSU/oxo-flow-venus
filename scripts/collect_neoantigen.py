@@ -92,8 +92,9 @@ def collect_row(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--inputs", nargs="+", required=True,
-                    help="neoantigen/{pair}.summary.tsv files")
+    ap.add_argument("--inputs", nargs="*", default=[],
+                    help="neoantigen/{pair}.summary.tsv files "
+                         "(empty -> header-only cohort table)")
     ap.add_argument("--output", required=True)
     args = ap.parse_args()
 

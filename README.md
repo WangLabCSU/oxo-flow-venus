@@ -41,6 +41,28 @@ Analysis modes:
 - **Mixed cohort caveat** — some pairs with a control, some without: per-pair rules self-gate via `wildcard.control`, but the cohort aggregations (`ascat_cohort`, `msi_cohort`) fan out over `config.pairs_list` and still reference the unproducible per-pair inputs of the tumor-only pairs. There is no injected list of paired-only pairs to expand over (engine limitation), so a mixed cohort currently requires running the paired and tumor-only chains as separate cohorts or waiting on engine support for paired-only pair lists.
 - **WGS vs WES/panel** — set `target_bed` to the capture intervals for WES/panel, plus `mutect_target_args`, `cnv_method`, `cnv_targets_args`, `sv_exome_args`, and `tmb_target_args` per the checklist below; leave empty for WGS.
 
+## Heavy-module gates
+
+Four reference-heavy modules can be switched off with string config flags
+(override with `--arg KEY=false`), all defaulting to `"true"` so production
+plans are unchanged:
+
+| Gate | Disables | Companion(s) |
+|---|---|---|
+| `run_ecdna=false` | `ampliconsuite` (AmpliconSuite ecDNA/AA; AA_DATA_REPO reference) | `ampliconsuite_notrun`: same 5 TSVs + `.suite_finished` as header-only/not-run markers; `ecdna_cohort` stays resolvable and the report renders ecDNA as not run |
+| `run_neoantigen=false` | `vep_reannotate_plugins`, `hla_type_dna`, `gene_symbol_map`, `pvacseq_run*`, `neoantigen_report*`, `pvacfuse_run*`, `scrna_corroboration`; also SpecHLA-dependent `hla_loh`, `hla_dna_rna_qc`, `hla_loh_cohort` | `neoantigen_cohort_none` writes the header-only cohort table; `hla_loh_cohort_none` already covers LOH-off; the report renders neoantigen as not run |
+| `run_ascat=false` | `ascat_paired`, `ascat_cohort`, `hla_loh`, `hla_loh_cohort` | `ascat_cohort_notrun` writes the header-only cohort table (alongside the existing tumor-only companion); report renders ASCAT as not run |
+| `run_verifybamid2=false` | `wgs_verifybamid2` (1000G SVD panel) | `wgs_verifybamid2_notrun` writes not-run `.selfSM`/`.Ancestry` markers; `wgs_alignqc_summary` reports `contamination_freemix = not_assessed(no_selfSM)` |
+
+Companions share the active rules' declared output paths and carry
+complementary `when` gates, so the engine schedules exactly one producer per
+output. A cohort with no scRNA samples also gets `scrna_integrate_none` /
+`scrna_metrics_cohort_none` header-only companions, keeping the report DAG
+resolvable without selecting a scRNA sample. `envs/pvac/pixi.toml` keeps an
+editable path dependency on the site-local BigMHC checkout
+(`/home/data/reference/bigmhc_src`); keep `run_neoantigen=false` on hosts
+without that path (or repoint the manifest and regenerate `pixi.lock`).
+
 ## Groups and assay gating
 
 `config/groups.tsv` maps sample ids to assay modules via three columns: `name`
@@ -365,10 +387,14 @@ oxo-flow run --arg genome_fa=/data/ref/GRCh38.d1.vd1.fa \
 
 `docs/refdata.md` is the authoritative inventory: for each key it records the
 host path used by our production cohorts, the source/version, and a
-rebuild-or-re-download command. Rules for keys consumed by gated (opt-in)
-modules — `run_tcr`, `run_hla_rna`, ASCAT/ecDNA inputs, class-II predictors —
-only fire when that module is switched on, so an unresolved placeholder for an
-unused module never blocks a run.
+rebuild-or-re-download command. Rules for keys consumed by opt-in modules
+(`run_tcr`, `run_hla_rna`, class-II predictors) only fire when that module is
+switched on, and the heavy modules can be disabled explicitly via
+`run_ecdna` / `run_neoantigen` / `run_ascat` / `run_verifybamid2=false`
+(default `true`); their header-only companions keep the report chain
+resolvable, so an unresolved placeholder for a disabled module never blocks a
+run. The `[engine]` disk guard is set to 20G hold / 100G reclaim by default
+(raise both in a cohort file for large shared production volumes).
 
 ## Quick start
 

@@ -218,8 +218,9 @@ ASCAT_METHODS = (
 )
 
 ASCAT_NOT_RUN = (
-    "_ASCAT: not run in this cohort — ASCAT infers purity/ploidy from a "
-    "matched tumor/normal pair, which a tumor-only cohort does not provide._\n"
+    "_ASCAT: not run in this cohort — the ASCAT module is disabled "
+    "(run_ascat=false) or no matched-normal purity/ploidy table was produced "
+    "(ASCAT is paired-only; a tumor-only cohort has no matched normal)._\n"
 )
 
 # Tumour-type-specific recurrence expectations (e.g. CRC 20q-gain/18q-loss)
@@ -300,9 +301,17 @@ NEOANTIGEN_NOTE = (
     "surviving the filter) reports class2 rows as 0/blank - see "
     "predictors_note per sample for the explicit not_produced wording.")
 NEOANTIGEN_NOT_RUN = (
-    "_Neoantigen calling did not run for this cohort (requires tumor-only "
-    "WGS plus bulk RNA for the expression filter)._\n")
+    "_Neoantigen calling did not run for this cohort (the neoantigen module "
+    "is disabled via run_neoantigen=false, or no per-pair neoantigen report "
+    "was produced; it requires WGS plus bulk RNA for the expression filter)._\n"
+)
 
+
+ECDNA_NOT_RUN = (
+    "_eCDNA/AmpliconSuite analysis did not run for this cohort "
+    "(no rows in report/cohort_ecdna.tsv; enable run_ecdna=true with the "
+    "AmpliconSuite reference bundle)._\n"
+)
 
 ECDNA_METHODS = (
     "Focal amplification architecture was reconstructed with "
@@ -484,10 +493,13 @@ def main() -> int:
 
     if args.ecdna:
         parts.append("## ecDNA / focal amplification (AmpliconSuite)\n")
-        parts.append(ECDNA_METHODS)
-        parts.append(tsv_markdown(
-            args.ecdna, title="ecDNA counts per sample",
-            only=["sample", "ecDNA_count"]))
+        if read_tsv(args.ecdna):
+            parts.append(ECDNA_METHODS)
+            parts.append(tsv_markdown(
+                args.ecdna, title="ecDNA counts per sample",
+                only=["sample", "ecDNA_count"]))
+        else:
+            parts.append(ECDNA_NOT_RUN)
 
     if args.neoantigen_cohort:
         parts.append("## Neoantigen burden (MHC-I MHCflurry + MHC-II "

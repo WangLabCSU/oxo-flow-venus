@@ -49,9 +49,9 @@ tombstone cascade) — wildcard outputs included. Leaf rules and protected
 outputs are never touched.
 
 **Engine disk-pressure guard (armed via `[engine]` in venus.oxoflow):** when
-free space on the workdir volume crosses `reclaim_free_disk` (5T) mid-run, the
+free space on the workdir volume crosses `reclaim_free_disk` (100G) mid-run, the
 same tombstone machinery unlinks completed scratch while the run continues
-(`⊘ reclaimed temporary outputs of '<rule>' …`); below `min_free_disk` (2T)
+(`⊘ reclaimed temporary outputs of '<rule>' …`); below `min_free_disk` (20G)
 new dispatches are held and a sustained hold aborts with a checkpoint for
 `oxo-flow resume`. `protected_output` is respected by every rung of that
 ladder. One upstream limitation remains: mid-run reclaim still skips
