@@ -59,6 +59,9 @@ def main() -> int:
         print("[collect_ecdna] no --inputs given (use --none for an empty "
               "cohort)", file=sys.stderr)
         return 1
+    if args.none:
+        # header-only for a zero-pair cohort; ignore any --inputs passed
+        args.inputs = []
 
     counts_files: dict[str, Path] = {}
     result_files: dict[str, Path] = {}

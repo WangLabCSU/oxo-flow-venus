@@ -331,9 +331,10 @@ python {config.venus_tools}/collect_alignqc.py \
 """
 
 # Companion to wgs_alignqc_summary for cohorts with NO DNA samples
-# (config.has_dna != 'true' or an empty samples_DNA list). Shares the same output/protected_output, carries
-# an explicit empty input list, and writes the header-only table (columns match
-# COLUMNS in scripts/collect_alignqc.py) so the report chain stays resolvable.
+# (config.has_dna != 'true' or an empty samples_DNA list). Shares the same
+# output/protected_output, carries an explicit empty input list, and writes
+# the header-only table (columns match COLUMNS in scripts/collect_alignqc.py)
+# so the report chain stays resolvable.
 [[rules]]
 name = "wgs_alignqc_summary_nodna"
 description = "Write header-only WGS alignment QC cohort table (no-DNA cohort)"

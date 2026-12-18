@@ -321,7 +321,12 @@ class GatedContract(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             lines = Path(out4).read_text().splitlines()
             self.assertEqual(len(lines), 1)
-            self.assertTrue(lines[0].startswith("sample\ttotal_reads"))
+            self.assertEqual(lines[0], "\t".join([
+                "sample", "total_reads", "uniquely_mapped_pct",
+                "uniquely_mapped", "multi_mapped_pct",
+                "unmapped_too_short_pct", "avg_mapped_length",
+                "splices_total", "mismatch_rate_pct", "insertion_rate",
+                "deletion_rate"]))
 
             c1 = os.path.join(td, "ecdna_counts.tsv")
             c2 = os.path.join(td, "ecdna_genes.tsv")
@@ -344,6 +349,68 @@ class GatedContract(unittest.TestCase):
                 capture_output=True, text=True)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertEqual(Path(out5).read_text().strip(), "sample")
+
+            # collect_alignqc.py has no --none flag: an empty --inputs list
+            # must still emit the full COLUMNS header (same schema as rows)
+            out6 = os.path.join(td, "alignqc.tsv")
+            sys.path.insert(0, os.path.join(REPO, "scripts"))
+            import collect_alignqc as ca
+            proc = subprocess.run(
+                [sys.executable, os.path.join(REPO, "scripts",
+                                              "collect_alignqc.py"),
+                 "--inputs", "--output", out6],
+                capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(Path(out6).read_text().strip(),
+                             "\t".join(ca.COLUMNS))
+
+            # collect_fusion.py with no inputs must emit the fusion_screen.py
+            # producer schema (16 columns), not a bare `sample` header
+            import fusion_screen as fs
+            out7 = os.path.join(td, "fusion.tsv")
+            proc = subprocess.run(
+                [sys.executable, os.path.join(REPO, "scripts",
+                                              "collect_fusion.py"),
+                 "--inputs", "--output", out7],
+                capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(Path(out7).read_text().strip(),
+                             "\t".join(fs.COLUMNS))
+
+            # nodna shell printf must match collect_alignqc.COLUMNS exactly
+            nodna = RULES["wgs_alignqc_summary_nodna"]["shell"]
+            m = re.search(r"printf '([^']+)'", nodna)
+            self.assertIsNotNone(m)
+            self.assertEqual(m.group(1).replace(chr(92) + "t", "\t"),
+                             "\t".join(ca.COLUMNS) + "\n")
+
+            # clinical_cohort.py needs pandas; check only when importable
+            try:
+                import pandas  # noqa: F401
+            except ImportError:
+                pandas = None
+            if pandas is not None:
+                cb = os.path.join(td, "clinical.tsv")
+                ct = os.path.join(td, "therapies.tsv")
+                proc = subprocess.run(
+                    [sys.executable, os.path.join(REPO, "scripts",
+                                                  "clinical_cohort.py"),
+                     "--none", "--out", cb, "--therapies-out", ct],
+                    capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(Path(cb).read_text().splitlines()[0],
+                                 "\t".join([
+                                     "pair_id", "class", "biomarker",
+                                     "amp_tier", "detail", "evidence",
+                                     "therapies_civic", "clinvar_sig",
+                                     "caveat", "civic_diseases",
+                                     "evidence_types", "nmpa_key"]))
+                self.assertEqual(Path(ct).read_text().splitlines()[0],
+                                 "\t".join([
+                                     "pair_id", "biomarker", "therapy",
+                                     "target_or_context",
+                                     "region_or_approval", "line_or_level",
+                                     "requires", "source", "kb_tag"]))
 
     def test_ecdna_not_run_report_text(self):
         with tempfile.TemporaryDirectory() as td:

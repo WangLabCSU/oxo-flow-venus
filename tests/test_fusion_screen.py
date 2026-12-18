@@ -249,7 +249,8 @@ class Collect(unittest.TestCase):
                 capture_output=True, text=True)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             with open(out) as fh:
-                self.assertTrue(fh.readline().startswith("sample"))
+                self.assertEqual(fh.readline().rstrip("\n"),
+                                 "\t".join(fs.COLUMNS))
 
 
 if __name__ == "__main__":

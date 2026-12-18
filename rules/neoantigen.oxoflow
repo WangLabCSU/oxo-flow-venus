@@ -311,8 +311,8 @@ python {config.venus_tools}/neoantigen_report.py \
 # Paired twin of neoantigen_report: same three output paths, complementary
 # gate. --mode paired flips the summary's provenance caveat to the matched-
 # normal wording and reads HLA from the matched normal table.
-# run_scrna_corr is expected false in paired cohorts (see note above), so no
-# scrna twin is provided.
+# run_scrna_corr pairs with neoantigen_report_scrna_paired (see comment
+# above), so all four tumor_only x run_scrna_corr combinations are covered.
 [[rules]]
 name = "neoantigen_report_paired"
 description = "Neoantigen burden + QC report (paired cohort, expression filter)"

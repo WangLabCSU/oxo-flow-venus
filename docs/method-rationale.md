@@ -346,6 +346,15 @@ and no DNA samples (`has_dna != 'true'` or `samples_DNA = []`:
 `--none` (or prints the identical header) so the empty table's schema is the
 producer's own schema, never a hand-copied guess.
 
+The zero-pair companions (`cohort_tables_none`, `clinical_cohort_none`,
+`ecdna_cohort_none`) are keyed on `pairs_list = []` alone: a zero-pair cohort
+that does carry bulk-RNA / scRNA samples (no tumour pairs, only RNA) gets a
+`sample`-only `cohort_summary.tsv`. This is a deliberate scope boundary —
+the patient-level cohort summary is pair-centric (`cohort_tables.py` also
+requires the RNA QC and scRNA metrics groups to be non-empty), and the
+RNA/scRNA tables are still delivered in full next to it. Widening the gate
+would need dynamic column derivation in `cohort_tables.py --none`.
+
 **Limitation - mixed paired / control-less pairs.** The cohort aggregations
 that fan out over `config.pairs_list` with a per-pair `wildcard.control`
 (`hla_loh_cohort`, `ascat_cohort`, `msi_cohort`, the per-pair
