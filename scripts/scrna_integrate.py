@@ -45,7 +45,8 @@ def main() -> int:
 
     cols = ["sample", "n_cells", "n_clusters", "clusters", "top_markers"]
     with open(args.output, "w", newline="") as out:
-        w = csv.DictWriter(out, fieldnames=cols, delimiter="\t", extrasaction="ignore")
+        w = csv.DictWriter(out, fieldnames=cols, delimiter="\t",
+                           extrasaction="ignore", lineterminator="\n")
         w.writeheader()
         for s in sorted(samples):
             w.writerow(samples[s])

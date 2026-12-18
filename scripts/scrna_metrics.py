@@ -317,7 +317,8 @@ def main() -> int:
         rows.append(row)
 
     with open(args.output, "w", newline="") as out:
-        w = csv.DictWriter(out, fieldnames=all_keys, delimiter="\t", extrasaction="ignore")
+        w = csv.DictWriter(out, fieldnames=all_keys, delimiter="\t",
+                           extrasaction="ignore", lineterminator="\n")
         w.writeheader()
         w.writerows(rows)
     print(f"[scrna_metrics] {len(rows)} samples, {len(all_keys)} metrics -> {args.output}",

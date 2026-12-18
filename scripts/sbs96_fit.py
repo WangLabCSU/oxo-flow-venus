@@ -150,7 +150,7 @@ def main():
           f"ref_mismatch={badref}")
 
     with open(args.counts_out, "w", newline="") as fh:
-        w = csv.writer(fh, delimiter="\t")
+        w = csv.writer(fh, delimiter="\t", lineterminator="\n")
         w.writerow(["Channel", "Count"])
         w.writerows(zip(CHANNELS, b.astype(int)))
 
@@ -160,7 +160,7 @@ def main():
         # writes a valid (header-only) exposures table rather than aborting —
         # both declared outputs must exist so the rule does not fail.
         with open(args.exposures_out, "w", newline="") as fh:
-            csv.writer(fh, delimiter="\t").writerow(
+            csv.writer(fh, delimiter="\t", lineterminator="\n").writerow(
                 ["Signature", "Attributed_Mutations", "Exposure_Fraction"])
         print(f"[{args.sample}] no countable SNPs — header-only exposures written")
         return
@@ -170,7 +170,7 @@ def main():
 
     order = np.argsort(-x)
     with open(args.exposures_out, "w", newline="") as fh:
-        w = csv.writer(fh, delimiter="\t")
+        w = csv.writer(fh, delimiter="\t", lineterminator="\n")
         w.writerow(["Signature", "Attributed_Mutations", "Exposure_Fraction"])
         for i in order:
             if x[i] <= 0:

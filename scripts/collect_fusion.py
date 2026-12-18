@@ -52,7 +52,7 @@ def main() -> int:
         columns = list(COLUMNS)
     with open(args.output, "w", newline="") as out:
         w = csv.DictWriter(out, fieldnames=columns, delimiter="\t",
-                           extrasaction="ignore")
+                           extrasaction="ignore", lineterminator="\n")
         w.writeheader()
         w.writerows(rows)
 

@@ -242,9 +242,11 @@ def read_tpm_map(counts_path, gene_map_path):
 def read_scrna_corr(path):
     """scrna_corroboration.py TSV -> {gene: {pct, per_cluster, note}}.
 
-    Missing file / unreadable rows degrade to {} with a stderr warning (the
-    corroboration is optional by design); a present-but-malformed HEADER
-    fails loud, matching this script's other input contracts.
+    Contract: a missing file raises FileNotFoundError (the rule DAG guarantees
+    the file exists whenever --scrna-corr is passed); an empty file or a
+    malformed HEADER fails loud via sys.exit, matching this script's other
+    input contracts. Only individual rows with fewer than 7 fields or an
+    empty gene are skipped; every other row is kept.
     """
     with open_tsv(path) as fh:
         lines = fh.read().splitlines()

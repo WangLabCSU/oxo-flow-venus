@@ -128,7 +128,8 @@ def main() -> int:
                 rec[out_col] = val
 
     with open(args.output, "w", newline="") as out:
-        w = csv.DictWriter(out, fieldnames=columns, delimiter="\t", extrasaction="ignore")
+        w = csv.DictWriter(out, fieldnames=columns, delimiter="\t",
+                           extrasaction="ignore", lineterminator="\n")
         w.writeheader()
         for rec in patients.values():
             w.writerow(rec)
