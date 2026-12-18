@@ -338,3 +338,30 @@ python {config.venus_tools}/clinical_cohort.py \
     --therapies-out {output[1]} \
     2> logs/clinical_cohort.log
 """
+
+# Companion of clinical_cohort for a zero-pair cohort: same two output paths,
+# complementary when-gate, header-only tables from the same collector.
+[[rules]]
+name = "clinical_cohort_none"
+description = "Write header-only clinical cohort tables (zero-pair cohort)"
+input = []
+output = [
+    "report/clinical_cohort.tsv",
+    "report/clinical_therapies_cohort.tsv",
+]
+protected_output = [
+    "report/clinical_cohort.tsv",
+    "report/clinical_therapies_cohort.tsv",
+]
+threads = 2
+memory = "4G"
+environment = { pixi = "envs/clinical/pixi.toml" }
+when = "len(config.pairs_list) == 0"
+shell = """
+mkdir -p report logs && \
+python {config.venus_tools}/clinical_cohort.py \
+    --none \
+    --out {output[0]} \
+    --therapies-out {output[1]} \
+    2> logs/clinical_cohort.log
+"""

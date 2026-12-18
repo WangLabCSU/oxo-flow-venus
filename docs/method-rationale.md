@@ -335,6 +335,29 @@ aggregations fan out over `config.pairs_list` and still reference the
 tumor-only pairs' unproducible inputs; engine support for a paired-only
 pair list is tracked separately.
 
+**Zero-cohort companions.** The same shared-output-path pattern covers the
+degenerate cohort states in which a cohort-level producer would have nothing
+to aggregate: a zero-pair cohort (`pairs_list = []`: `ecdna_cohort_none`,
+`cohort_tables_none`, `clinical_cohort_none`, and `msi_cohort_tumoronly`
+which also serves the zero-pair case), no bulk-RNA samples
+(`samples_bulkRNA = []`: `rna_qc_summary_none`, `rna_fusion_cohort_none`),
+and no DNA samples (`has_dna != 'true'` or `samples_DNA = []`:
+`wgs_alignqc_summary_nodna`). Each companion calls the same collector with
+`--none` (or prints the identical header) so the empty table's schema is the
+producer's own schema, never a hand-copied guess.
+
+**Limitation - mixed paired / control-less pairs.** The cohort aggregations
+that fan out over `config.pairs_list` with a per-pair `wildcard.control`
+(`hla_loh_cohort`, `ascat_cohort`, `msi_cohort`, the per-pair
+`neoantigen/{pair_id}.*` reports) assume a homogeneous cohort: every pair in
+`pairs_list` has a control sample (`wildcard.control != ''`), or every pair
+is tumor-only (`tumor_only = true`). A mixed cohort, or a pair whose control
+is missing (`wildcard.control = ''`), still references unproducible inputs
+and is not resolved by a companion (tracked separately, same engine gap as
+above). This module is deliberately not silently degraded: run such a
+cohort as two separate cohorts (or after engine support for a paired-only
+pair list lands).
+
 ### Neoantigen module (P1): pVACfuse, TCR/HLA-RNA QC, HLA-LOH, MSI-H x frameshift
 
 The P1 items (venus#31) extend the P0 chain (SpecHLA typing → VEP plugin

@@ -47,12 +47,18 @@ def read_tsv(path: Path) -> list[dict[str, str]]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--inputs", nargs="+", required=True,
+    ap.add_argument("--inputs", nargs="*", default=[],
                     help="per-pair <pair>_ecDNA_counts.tsv and "
                          "<pair>_result_table.tsv files (one list, any order)")
+    ap.add_argument("--none", action="store_true",
+                    help="write header-only tables for a zero-pair cohort")
     ap.add_argument("--counts-output", required=True)
     ap.add_argument("--genes-output", required=True)
     args = ap.parse_args()
+    if not args.none and not args.inputs:
+        print("[collect_ecdna] no --inputs given (use --none for an empty "
+              "cohort)", file=sys.stderr)
+        return 1
 
     counts_files: dict[str, Path] = {}
     result_files: dict[str, Path] = {}

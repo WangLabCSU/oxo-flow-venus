@@ -37,11 +37,20 @@ def parse_log(path: str) -> dict[str, str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--logs", nargs="+", required=True)
+    ap.add_argument("--logs", nargs="*", default=[])
+    ap.add_argument("--none", action="store_true",
+                    help="write a header-only table for a no-bulk-RNA cohort")
     ap.add_argument("--output", required=True)
     args = ap.parse_args()
 
-    rows = [parse_log(p) for p in args.logs]
+    if args.none:
+        rows = []
+    else:
+        if not args.logs:
+            print("[summarize_star_logs] no --logs given (use --none for an "
+                  "empty cohort)", file=sys.stderr)
+            return 1
+        rows = [parse_log(p) for p in args.logs]
     columns = ["sample"] + [c for _, c in METRICS]
     with open(args.output, "w") as out:
         out.write("\t".join(columns) + "\n")

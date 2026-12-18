@@ -101,7 +101,8 @@ class N10N11Wiring(unittest.TestCase):
         # companion: no-DNA cohort -> header-only table on the SAME output path
         self.assertIn("wgs_alignqc_summary_nodna", qc)
         nodna = qc["wgs_alignqc_summary_nodna"]
-        self.assertEqual(nodna.get("when"), "config.has_dna == 'false'")
+        self.assertEqual(nodna.get("when"),
+                         "config.has_dna != 'true' || len(config.samples_DNA) == 0")
         self.assertEqual(nodna.get("input"), [])
         self.assertEqual(nodna.get("output"), qc["wgs_alignqc_summary"].get("output"))
 

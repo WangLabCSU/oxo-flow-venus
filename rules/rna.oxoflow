@@ -151,6 +151,28 @@ python {config.venus_tools}/summarize_star_logs.py \
     2> {log}
 """
 
+
+# Companion of rna_qc_summary for a no-bulk-RNA cohort: same output path,
+# complementary when-gate, header-only table from the same collector.
+[[rules]]
+name = "rna_qc_summary_none"
+description = "Write header-only STAR QC summary (no bulk RNA samples)"
+input = []
+output = ["rna/qc/rna_qc_summary.tsv"]
+protected_output = ["rna/qc/rna_qc_summary.tsv"]
+log = "logs/rna_qc_summary.log"
+threads = 2
+memory = "4G"
+environment = { pixi = "envs/report/pixi.toml" }
+when = "len(config.samples_bulkRNA) == 0"
+shell = """
+mkdir -p rna/qc logs && \
+python {config.venus_tools}/summarize_star_logs.py \
+    --none \
+    --output {output} \
+    2> {log}
+"""
+
 # Per-sample RNA fusion screen (N12 audit 20261104) — parse STAR's
 # Chimeric.out.junction (split-read evidence only) and annotate gene names from
 # the GENCODE GTF. This is a SCREENING-level pass, not a fusion caller: no
@@ -207,6 +229,25 @@ shell = """
 mkdir -p report logs && \
 python {config.venus_tools}/collect_fusion.py \
     --inputs {input} \
+    --output {output} \
+    2> logs/collect_fusion.log
+"""
+
+# Companion of rna_fusion_cohort for a no-bulk-RNA cohort: same output path,
+# complementary when-gate, header-only table from the same collector.
+[[rules]]
+name = "rna_fusion_cohort_none"
+description = "Write header-only fusion screening cohort table (no bulk RNA samples)"
+input = []
+output = ["report/fusion_screen_cohort.tsv"]
+protected_output = ["report/fusion_screen_cohort.tsv"]
+threads = 2
+memory = "4G"
+environment = { pixi = "envs/report/pixi.toml" }
+when = "len(config.samples_bulkRNA) == 0"
+shell = """
+mkdir -p report logs && \
+python {config.venus_tools}/collect_fusion.py \
     --output {output} \
     2> logs/collect_fusion.log
 """
