@@ -222,7 +222,7 @@ def main() -> int:
                   min_anchor=args.min_anchor, min_split=args.min_split_reads)
     with open(args.output, "w", newline="") as out:
         w = csv.DictWriter(out, fieldnames=COLUMNS, delimiter="\t",
-                           extrasaction="ignore")
+                           extrasaction="ignore", lineterminator="\n")
         w.writeheader()
         w.writerows(rows)
     hits = sum(1 for r in rows if r["panel_hit"] == "yes")

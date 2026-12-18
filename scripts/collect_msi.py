@@ -83,7 +83,8 @@ def main() -> int:
               "msi_status_wes"]
     n_rows = 0
     with open(args.output, "w", newline="") as out:
-        w = csv.DictWriter(out, fieldnames=fields, delimiter="\t")
+        w = csv.DictWriter(out, fieldnames=fields, delimiter="\t",
+                           lineterminator="\n")
         w.writeheader()
         for pair in pairs:
             st, su, sp = read_summary(summaries[pair])

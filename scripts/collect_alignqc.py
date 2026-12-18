@@ -321,7 +321,7 @@ def main() -> int:
     ordered = [samples[s] for s in sorted(samples)]
     with open(args.output, "w", newline="") as out:
         w = csv.DictWriter(out, fieldnames=COLUMNS, delimiter="\t",
-                           extrasaction="ignore")
+                           extrasaction="ignore", lineterminator="\n")
         w.writeheader()
         w.writerows(ordered)
 

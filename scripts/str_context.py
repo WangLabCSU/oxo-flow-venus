@@ -127,7 +127,7 @@ def main():
             os.makedirs(args.out_dir, exist_ok=True)
             out = os.path.join(args.out_dir, f"{sample}.str.tsv")
             with open(out, "w", newline="") as fh:
-                w = csv.writer(fh, delimiter="\t")
+                w = csv.writer(fh, delimiter="\t", lineterminator="\n")
                 w.writerow(["Chromosome", "Start_Position", "End_Position",
                             "Variant_Type", "Unit_Length", "Unit_Seq", "Run_Bases"])
                 w.writerows(rows)
