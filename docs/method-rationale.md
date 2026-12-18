@@ -352,8 +352,10 @@ that does carry bulk-RNA / scRNA samples (no tumour pairs, only RNA) gets a
 `sample`-only `cohort_summary.tsv`. This is a deliberate scope boundary —
 the patient-level cohort summary is pair-centric (`cohort_tables.py` also
 requires the RNA QC and scRNA metrics groups to be non-empty), and the
-RNA/scRNA tables are still delivered in full next to it. Widening the gate
-would need dynamic column derivation in `cohort_tables.py --none`.
+RNA/scRNA tables are still delivered in full next to it. This is a gate-keying
+choice, not a collector constraint: the non-`--none` path already succeeds
+with header-only RNA/scRNA inputs (emitting a `sample`-only table), so
+widening the gate would only mean letting the RNA-only case through.
 
 **Limitation - mixed paired / control-less pairs.** The cohort aggregations
 that fan out over `config.pairs_list` with a per-pair `wildcard.control`
