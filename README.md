@@ -362,7 +362,7 @@ strategy treats it is catalogued in
 ## Requirements
 
 - Linux x86-64, oxo-flow CLI ≥ 0.24 (the `[engine]` disk-pressure guard additionally needs engine commit `a456c796`+ — PR #845)
-- [pixi](https://pixi.sh) on PATH (workflow environments are resolved per rule into `.oxo-flow/pixi/`)
+- [pixi](https://pixi.sh) on PATH (workflow environments are materialized per module under `envs/<module>/.pixi/envs/default`; see "Environments: materialize with bootstrap_envs.sh" above)
 - Reference data (see `venus.oxoflow [config]` for the exact keys): GRCh38 FASTA + BWA-MEM2 index, STAR index + GENCODE GTF, GATK resource bundle (dbsnp/mills/gnomad/PoN), vep-rs binary + JSON cache, single-cell reference for dnbc4tools, CNVkit normal reference for tumor-only CNV.
 
 ## Reference data (gated contract)
