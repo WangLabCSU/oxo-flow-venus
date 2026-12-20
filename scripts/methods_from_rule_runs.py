@@ -674,6 +674,13 @@ def _probe_cmd(rule: dict, config: dict | None = None) -> str:
     return cmd
 
 
+def _probe_for(rule: dict, config: dict | None = None) -> str:
+    """Tool/citation probe: substituted shell template plus declared inputs."""
+    return _probe_cmd(rule, config) + " " + " ".join(
+        str(x) for x in (rule.get("input") or [])
+    )
+
+
 def _rec_state(rec: dict) -> str:
     """Classify a rule_runs record: success / failed / cancelled."""
     if rec.get("status") == "cancelled" or (
@@ -751,10 +758,7 @@ def main() -> int:
                 # Gated off by its `when` condition and never executed:
                 # attribute the tool from the workflow template. Do NOT claim
                 # success or "no checkpoint record".
-                cmd = _probe_cmd(rule, config)
-                probe = cmd + " " + " ".join(
-                    str(x) for x in (rule.get("input") or [])
-                )
+                probe = _probe_for(rule, config)
                 tool = tool_name(probe) or "—"
                 cit = citation_for(probe)
                 status = (f"skipped (when condition false; "
@@ -774,9 +778,21 @@ def main() -> int:
                 active = [k for k in keys if k not in set(skipped)]
                 rep = recs[active[0]]
                 cmd = rep.get("command", "")
-                tool = tool_name(cmd) or "—"
-                cit = citation_for(cmd)
-                states = {k: _rec_state(recs[k]) for k in active}
+                # completed_rules is authoritative for the current state: the
+                # engine leaves an old rule_runs record intact when a rule is
+                # later re-settled by an outputs-up-to-date or already-completed
+                # skip, and mark_failed drops the rule from completed_rules.
+                # A stale cancelled/failed record from an earlier aborted
+                # invocation must therefore not override a completed rule.
+                states = {}
+                for k in active:
+                    st = _rec_state(recs[k])
+                    if st != "success" and k in completed:
+                        st = "success"
+                    states[k] = st
+                probe = "" if cmd else _probe_for(rule, config)
+                tool = tool_name(cmd or probe) or "—"
+                cit = citation_for(cmd or probe)
                 failed = [k for k in active if states[k] == "failed"]
                 cancelled = [k for k in active if states[k] == "cancelled"]
                 succeeded = len(active) - len(failed) - len(cancelled)
@@ -804,10 +820,7 @@ def main() -> int:
                 # Rotated out of the checkpoint window: identify the tool from
                 # the rule's shell template plus its declared inputs (scripts
                 # appear as {input[N]} placeholders in the template).
-                cmd = _probe_cmd(rule, config)
-                probe = cmd + " " + " ".join(
-                    str(x) for x in (rule.get("input") or [])
-                )
+                probe = _probe_for(rule, config)
                 tool = tool_name(probe) or "—"
                 cit = citation_for(probe)
                 # No record: rotated out of the engine's rolling window, or
