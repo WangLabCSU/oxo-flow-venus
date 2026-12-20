@@ -502,7 +502,7 @@ def main():
     # the raw summary only when the cohort table is unavailable.
     msi = read_tsv(args.msi)
     st_wgs, st_wes = msi_status_from_cohort(args.msi_cohort, args.patient)
-    if msi.empty and not st_wgs:
+    if msi.empty and not st_wgs and not st_wes:
         biomarkers.append({"class": "MSI", "biomarker": "not_run", "amp_tier": "",
                            "detail": "MSI requires paired normal (tumor-only cohort)",
                            "evidence": "", "therapies_civic": "", "clinvar_sig": "",

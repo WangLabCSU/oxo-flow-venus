@@ -407,6 +407,18 @@ class AuditG4Regressions(unittest.TestCase):
         self.assertEqual(msi_wes["amp_tier"], "")
         self.assertIn("WES cutoff 15%", msi_wes["biomarker"])
 
+    def test_msi_wes_status_without_raw_summary_is_not_not_run(self):
+        msi_cohort = os.path.join(self.tmp.name, "msi_cohort.tsv")
+        write_tsv(msi_cohort, ["sample", "msi_status_wgs", "msi_status_wes"],
+                  [["T1", "", "MSI-H"]])
+        bm, _ = run_interpret(
+            self.tmp.name, [empty_snv()], [], [],
+            cohort_mode="paired",
+            extra_args=["--msi-cohort", msi_cohort])
+        msi = [b for b in bm if b["class"] == "MSI"][0]
+        self.assertEqual(msi["amp_tier"], "I")
+        self.assertIn("MSI-H (WES 15%)", msi["biomarker"])
+
     def test_nmpa_line_or_level_has_no_pipe_separator(self):
         _, th = run_interpret(
             self.tmp.name, [], [],
