@@ -245,6 +245,29 @@ class PipeCellsAndCohortOverview(unittest.TestCase):
             self.assertIn("Tumor-only IDs: P2-TD", md)
             self.assertIn("Generated 2026-12-20 12:00", md)
 
+    def test_ascat_realistic_gof_rendered_on_percentage_scale(self):
+        with tempfile.TemporaryDirectory() as td:
+            wd = Path(td)
+            ascat = _tsv(wd / "ascat.tsv",
+                         ["sample", "purity", "ploidy", "psi",
+                          "aberrant_cell_fraction", "goodness_of_fit",
+                          "n_segments", "non_aberrant", "failed"],
+                         [["P1", "0.72", "2.1", "2", "0.71", "95.2",
+                           "41", "FALSE", "FALSE"]])
+            out = wd / "report.md"
+            proc = subprocess.run(
+                [sys.executable, os.path.join(REPO, "scripts",
+                                              "clinical_report.py"),
+                 "--ascat", str(ascat), "--output-md", str(out)],
+                capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            md = out.read_text()
+            self.assertIn("95.2", md)
+            self.assertIn("~80%", md)
+            self.assertIn("0–100", md)
+            # realistic ASCAT GOF values are ~90-99, not 0-1 fractions
+            self.assertNotIn("below ~0.80", md)
+
     def test_main_is_deterministic_without_generated_at(self):
         with tempfile.TemporaryDirectory() as td:
             wd = Path(td)

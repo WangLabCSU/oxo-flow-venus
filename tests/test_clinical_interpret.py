@@ -313,6 +313,53 @@ class AuditG4Regressions(unittest.TestCase):
         snv_bm = [b for b in bm if b["class"] == "SNV/indel"][0]
         self.assertEqual(snv_bm["biomarker"], "not_run")
 
+    def test_header_only_maf_to_zero_tmb_chain(self):
+        d = self.tmp.name
+        maf = os.path.join(d, "zero.maf")
+        maf_cols = ("Chromosome\tStart_Position\tEnd_Position\t"
+                    "Reference_Allele\tTumor_Seq_Allele2\t"
+                    "Tumor_Sample_Barcode\tVariant_Type\t"
+                    "Variant_Classification\n")
+        with open(maf, "w") as fh:
+            fh.write("## header-only MAF\n" + maf_cols)
+        gtf = os.path.join(d, "genes.gtf")
+        with open(gtf, "w") as fh:
+            fh.write('chr1\tsrc\tCDS\t1\t1000000\t.\t+\t.\t'
+                     'gene_id "G1"; transcript_id "T1";\n')
+        tmb = os.path.join(d, "tmb.tsv")
+        proc = subprocess.run(
+            [sys.executable, os.path.join(REPO, "scripts", "tmb_from_maf.py"),
+             "--mafs", maf, "--gtf", gtf, "--samples", "T1",
+             "--target-mb", "3000", "--output", tmb],
+            capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        write_tsv(os.path.join(d, "snv.tsv"), SNV_COLS, [])
+        write_tsv(os.path.join(d, "cnv.tsv"),
+                  ["gene", "call", "segment_log2", "segment_cn",
+                   "segment", "ecDNA_evidence", "disease_context",
+                   "therapy_context", "amp_tier"], [])
+        write_tsv(os.path.join(d, "sv.tsv"),
+                  ["fusion_candidate", "gene_5_call", "gene_3_call",
+                   "breakpoint1", "breakpoint2", "scoring"], [])
+        proc2 = subprocess.run(
+            [sys.executable, os.path.join(REPO, "scripts",
+                                          "clinical_interpret.py"),
+             "--patient", "T1", "--snv-evidence", os.path.join(d, "snv.tsv"),
+             "--cnv-evidence", os.path.join(d, "cnv.tsv"),
+             "--sv-evidence", os.path.join(d, "sv.tsv"),
+             "--tmb", tmb, "--nmpa", NMPA,
+             "--out-biomarkers", os.path.join(d, "bm.tsv"),
+             "--out-therapies", os.path.join(d, "th.tsv")],
+            capture_output=True, text=True)
+        self.assertEqual(proc2.returncode, 0, proc2.stderr)
+        bm = list(csv.DictReader(open(os.path.join(d, "bm.tsv")),
+                                 delimiter="\t"))
+        snv = [b for b in bm if b["class"] == "SNV/indel"][0]
+        self.assertIn("zero calls", snv["biomarker"])
+        tmb_bm = [b for b in bm if b["class"] == "TMB"][0]
+        self.assertIn("not TMB-H (0.0 mut/Mb coding)", tmb_bm["biomarker"])
+        self.assertNotEqual(tmb_bm["biomarker"], "not_run")
+
     def test_tmb_provenance_reports_configured_pon(self):
         pon = "/ref/cohort_1000g_pon.vcf.gz"
         bm, _ = run_interpret(
