@@ -26,7 +26,10 @@ import manta_to_arriba as mta  # noqa: E402
 import msi_frameshift_join as mfj  # noqa: E402
 import neoantigen_report as nr  # noqa: E402
 import pvac_alleles  # noqa: E402
-import scrna_corroboration as scrna_corr  # noqa: E402
+try:  # h5py is optional in CI; ScrnaCorroborationTest skips without it
+    import scrna_corroboration as scrna_corr  # noqa: E402
+except ImportError:  # pragma: no cover
+    scrna_corr = None
 import tcr_report  # noqa: E402
 
 SPEC_RESULT = (
