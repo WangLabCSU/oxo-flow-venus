@@ -28,6 +28,9 @@ threads = 4
 memory = "16G"
 environment = { pixi = "envs/varcall/pixi.toml" }
 shell = """
+# --format vcf keeps vep-rs able to recognise a header-only PASS VCF (zero
+# somatic calls); --force_overwrite overwrites the undeclared plain .vcf from
+# a previous run so `--rerun` succeeds instead of refusing the existing file.
 mkdir -p deliver logs && \
 {config.vep_bin} \
     --input_file {input[0]} \
@@ -35,6 +38,8 @@ mkdir -p deliver logs && \
     --vcf \
     --json_cache {config.vep_cache_dir} \
     --assembly {config.assembly} \
+    --format vcf \
+    --force_overwrite \
     --fasta {input[1]} \
     --hgvs \
     --pick \

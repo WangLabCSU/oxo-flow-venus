@@ -132,7 +132,10 @@ memory = "8G"
 environment = { pixi = "envs/qc/pixi.toml" }
 when = "len(config.samples_DNA) > 0 || len(config.samples_bulkRNA) > 0 || len(config.samples_scRNA) > 0"
 shell = """
-mkdir -p qc/multiqc logs && \
+# MultiQC rejects any scan root that does not exist (Click path validation).
+# Assay-subset cohorts leave unused roots uncreated by their wildcard rules,
+# so create every whitelisted root before invoking MultiQC.
+mkdir -p qc/multiqc logs qc/trim qc/fastqc scrna/fastqc qc/alignqc align rna/star rna/counts && \
 multiqc qc/trim qc/fastqc scrna/fastqc qc/alignqc align rna/star rna/counts \
   --filename multiqc_report --outdir qc/multiqc --force 2> {log}
 """
