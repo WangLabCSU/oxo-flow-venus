@@ -113,7 +113,10 @@ featureCounts \
 [[rules]]
 name = "merge_counts"
 description = "Merge per-sample featureCounts into cohort matrix"
-input = ["{config.venus_tools}/merge_counts.py"]
+input = [
+    "{config.venus_tools}/merge_counts.py",
+    "{config.gencode_gtf}",
+]
 expand_inputs = [{ pattern = "rna/counts/{sample}.featurecounts.txt", variables = { sample = "config.samples_bulkRNA" } }]
 output = ["rna/counts/cohort.gene_counts.txt"]
 # Keep: cohort matrix consumed by downstream analyses outside the workflow.
@@ -124,10 +127,11 @@ environment = { pixi = "envs/report/pixi.toml" }
 when = "len(config.samples_bulkRNA) > 0"
 shell = """
 set -- {input}; shift; \
+gtf="$1"; shift; \
 mkdir -p rna/counts logs && \
 python {config.venus_tools}/merge_counts.py \
     --inputs "$@" \
-    --gtf {config.gencode_gtf} \
+    --gtf "$gtf" \
     --output {output} \
     2> logs/merge_counts.log
 """

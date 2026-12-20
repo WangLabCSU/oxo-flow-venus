@@ -102,13 +102,18 @@ scrna_min_umi = 1000
 
 # WES/panel mode: target intervals + captured Mb. Empty target_bed => WGS
 # mode. target_mb is the ALL-somatic TMB denominator (default ~3000 Mb
-# callable WGS); the clinical TMB denominator is coding territory (~34 Mb
-# CCDS via --coding-mb in tmb_from_maf.py) for BOTH WGS and WES. Pass
-# tmb_target_args = "--target-bed /path/regions.bed" for WES/panel so the
-# all-somatic Mb is computed from merged capture intervals instead.
-# target_bed itself is the documented anchor for the interval set; the tools
-# that need it receive it through the *_args fragments below (rules cannot
-# branch on config, so each tool has its own passthrough key).
+# callable WGS). Clinical coding TMB uses the GENCODE GTF CDS union
+# intersected with the capture (tmb_per_pair always passes --gtf;
+# --coding-mb is only a fallback for callers without a GTF), for both WGS
+# and WES. Pass tmb_target_args = "--target-bed /path/regions.bed" for
+# WES/panel so all-somatic Mb uses merged capture intervals and coding Mb
+# uses CDS∩capture. mutect_target_args (e.g. "-L /path/regions.bed") is
+# intersected with the per-chromosome scatter interval via Mutect2's
+# --interval-set-rule INTERSECTION (GATK's default UNION would call the
+# whole chromosome). target_bed itself is the documented anchor for the
+# interval set; the tools that need it receive it through the *_args
+# fragments below (rules cannot branch on config, so each tool has its own
+# passthrough key).
 target_bed = ""
 target_mb = 3000
 tmb_target_args = ""

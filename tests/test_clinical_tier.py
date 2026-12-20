@@ -320,17 +320,37 @@ class AuditG4Regression(unittest.TestCase):
             tsv(var_p, VARIANT_COLS, [
                 ("v1", "TP53", "R175H", "", "", "mp1", "", "", "", "", "", "", ""),
                 ("v2", "EGFR", "L858R", "", "", "mp2", "", "", "", "", "", "", ""),
+                ("v3", "NF2", "K159S", "", "", "mp3", "", "", "", "", "", "", ""),
             ])
             tsv(ev_p, EVIDENCE_COLS, [])
             tsv(as_p, ASSERTION_COLS, [
                 ("mp1", "", "", "Tier IV", "Prognostic", "", "", ""),
                 ("mp2", "", "", "Tier II - Level C", "Predictive", "", "", ""),
                 ("mp2", "", "", "Tier IV", "Prognostic", "", "", "Benign"),
+                ("mp3", "", "", "", "Prognostic", "", "", "Likely Benign"),
             ])
             variants, by_protein, *_ = ct.load_civic(var_p, ev_p, as_p)
             self.assertEqual(variants["v1"]["amp_tier"], "IV")
             self.assertEqual(variants["v2"]["amp_tier"], "II")
             self.assertTrue(variants["v2"]["benign"])  # marker set, actionable II preserved
+            self.assertTrue(variants["v3"]["benign"])
+            self.assertEqual(variants["v3"]["amp_tier"], "IV")
+
+    def test_aggregate_union_keeps_clinvar_ids_as_scalar_string(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            var_p = os.path.join(tmp, "var.tsv")
+            ev_p = os.path.join(tmp, "ev.tsv")
+            as_p = os.path.join(tmp, "as.tsv")
+            tsv(var_p, VARIANT_COLS, [
+                ("vA", "EGFR", "L858R", "", "", "mpA", "111", "", "", "", "", "", ""),
+                ("vB", "EGFR", "L858R", "", "", "mpB", "222", "", "", "", "", "", ""),
+            ])
+            tsv(ev_p, EVIDENCE_COLS, [])
+            tsv(as_p, ASSERTION_COLS, [])
+            variants, by_protein, *_ = ct.load_civic(var_p, ev_p, as_p)
+            agg = ct.aggregate_variants(variants, by_protein[("EGFR", "L858R")])
+            self.assertEqual(agg["clinvar_ids"], "111;222")
+            self.assertNotIn("{", agg["clinvar_ids"])
 
 
 if __name__ == "__main__":

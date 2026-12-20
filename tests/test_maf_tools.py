@@ -223,20 +223,24 @@ class TmbHelpers(unittest.TestCase):
             self.assertEqual(raw, 350)  # 100+100+50+100 (degenerate dropped)
             self.assertEqual(merged, 300)
 
-    def test_read_maf_skips_comments_and_malformed(self):
+    def test_read_maf_skips_comments_and_rejects_malformed_rows(self):
         with tempfile.TemporaryDirectory() as tmp:
             maf = os.path.join(tmp, "x.maf")
+            header = ("Chromosome\tStart_Position\tEnd_Position\t"
+                      "Reference_Allele\tTumor_Seq_Allele2\t"
+                      "Tumor_Sample_Barcode\tVariant_Type\t"
+                      "Variant_Classification\n")
             with open(maf, "w") as fh:
-                fh.write("## banner\n#version 2.4.1\n")
-                fh.write("Chromosome\tStart_Position\tEnd_Position\t"
-                         "Reference_Allele\tTumor_Seq_Allele2\t"
-                         "Tumor_Sample_Barcode\tVariant_Type\t"
-                         "Variant_Classification\n")
+                fh.write("## banner\n#version 2.4.1\n" + header)
                 fh.write("1\t10\t10\tA\tG\tT1\tSNP\tMissense_Mutation\n")
-                fh.write("short-but-malformed\n")
             rows = tmb_from_maf.read_maf(maf)
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["Tumor_Sample_Barcode"], "T1")
+            with open(maf, "w") as fh:
+                fh.write(header + "short-but-malformed\n")
+            with self.assertRaises(SystemExit) as cm:
+                tmb_from_maf.read_maf(maf)
+            self.assertIn("malformed MAF row", str(cm.exception))
 
 
 def maf_text(rows):
@@ -357,6 +361,33 @@ class TmbEndToEnd(unittest.TestCase):
                  "--output", out],
                 capture_output=True, text=True)
             self.assertNotEqual(proc2.returncode, 0)
+
+    def test_gzip_maf_bed_gtf_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            maf = os.path.join(tmp, "a.maf.gz")
+            with gzip.open(maf, "wt") as fh:
+                fh.write(maf_text([
+                    ("1", "100", "100", "A", "G", "T1", "SNP",
+                     "Missense_Mutation"),
+                ]))
+            bed = os.path.join(tmp, "t.bed.gz")
+            with gzip.open(bed, "wt") as fh:
+                fh.write("chr1\t0\t600000\n")
+            gtf = os.path.join(tmp, "g.gtf.gz")
+            with gzip.open(gtf, "wt") as fh:
+                fh.write('chr1\ts\tCDS\t1\t300001\t.\t+\t.\t'
+                         'gene_id "G";\n')
+            out = os.path.join(tmp, "tmb.tsv")
+            proc = subprocess.run(
+                [sys.executable,
+                 os.path.join(REPO, "scripts", "tmb_from_maf.py"),
+                 "--mafs", maf, "--gtf", gtf, "--target-bed", bed,
+                 "--output", out], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            with open(out) as fh:
+                body = fh.read().splitlines()[1].split("\t")
+            self.assertEqual(body[5], "0.30")
+            self.assertEqual(body[6], "0.60")
 
     def test_missing_maf_fails_loud(self):
         with tempfile.TemporaryDirectory() as tmp:

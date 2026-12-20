@@ -58,6 +58,10 @@ COLUMNS = [
 ]
 
 
+def _open_text(path: str):
+    return gzip.open(path, "rt") if str(path).endswith(".gz") else open(path)
+
+
 def _merge_per_chrom(per_chrom: dict[str, list[tuple[int, int]]]) -> dict[str, list[tuple[int, int]]]:
     """Merge overlapping/touching half-open intervals per chromosome."""
     merged: dict[str, list[tuple[int, int]]] = {}
@@ -83,8 +87,7 @@ def read_bed_intervals(bed_path: str) -> tuple[dict[str, list[tuple[int, int]]],
     a zero target denominator must never silently produce 0.000 TMB."""
     per_chrom: dict[str, list[tuple[int, int]]] = defaultdict(list)
     total_bases = 0
-    opener = gzip.open if bed_path.endswith(".gz") else open
-    with opener(bed_path) as fh:
+    with _open_text(bed_path) as fh:
         for ln, line in enumerate(fh, 1):
             if not line.strip() or line.startswith(("#", "track", "browser")):
                 continue
@@ -117,8 +120,7 @@ def merge_bed(bed_path: str) -> tuple[int, int]:
 def read_gtf_cds(gtf_path: str) -> dict[str, list[tuple[int, int]]]:
     """Union of GTF CDS intervals, converted to BED 0-based half-open."""
     per_chrom: dict[str, list[tuple[int, int]]] = defaultdict(list)
-    opener = gzip.open if gtf_path.endswith(".gz") else open
-    with opener(gtf_path) as fh:
+    with _open_text(gtf_path) as fh:
         for ln, line in enumerate(fh, 1):
             if not line.strip() or line.startswith("#"):
                 continue
@@ -171,8 +173,7 @@ def read_maf(path: str) -> list[dict[str, str]]:
     if not os.path.exists(path):
         raise SystemExit(f"[tmb] MAF does not exist: {path}")
     rows: list[dict[str, str]] = []
-    opener = gzip.open if path.endswith(".gz") else open
-    with opener(path) as fh:
+    with _open_text(path) as fh:
         lines = [ln for ln in fh if not ln.startswith("#")]
     if not lines:
         raise SystemExit(f"[tmb] MAF {path} has no header line (empty file)")
@@ -180,11 +181,12 @@ def read_maf(path: str) -> list[dict[str, str]]:
     missing = [c for c in MAF_REQUIRED if c not in header]
     if missing:
         raise SystemExit(f"[tmb] MAF {path} missing required columns {missing}")
-    for ln in lines[1:]:
-        f = ln.rstrip("\n").split("\t")
+    for ln, line in enumerate(lines[1:], 2):
+        f = line.rstrip("\n").split("\t")
         if len(f) != len(header):
-            print(f"[tmb] skipping malformed row in {path}", file=sys.stderr)
-            continue
+            raise SystemExit(
+                f"[tmb] malformed MAF row {ln} in {path}: expected "
+                f"{len(header)} columns, got {len(f)}")
         rows.append(dict(zip(header, f)))
     return rows
 

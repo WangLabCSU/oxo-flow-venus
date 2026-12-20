@@ -419,6 +419,16 @@ class AuditG4Regressions(unittest.TestCase):
         self.assertEqual(msi["amp_tier"], "I")
         self.assertIn("MSI-H (WES 15%)", msi["biomarker"])
 
+    def test_paired_screening_evidence_uses_somaticSV_label(self):
+        bm, _ = run_interpret(
+            self.tmp.name, [empty_snv()], [],
+            [["FGFR2 (single breakpoint; partner unresolved)", "FGFR2", "",
+              "chr10:1", "chr7:2", "somaticSV"]],
+            cohort_mode="paired")
+        row = [b for b in bm if b["class"].startswith("SV/fusion")][0]
+        self.assertIn("somaticSV coordinate screen", row["evidence"])
+        self.assertNotIn("tumorSV", row["evidence"])
+
     def test_nmpa_line_or_level_has_no_pipe_separator(self):
         _, th = run_interpret(
             self.tmp.name, [], [],

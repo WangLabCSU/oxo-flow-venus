@@ -99,6 +99,7 @@ chr-scattered pattern.
 |---|---|---|---|
 | `bwa_mem2` ×20 | `align/{sample}/{sample}.sorted.bam` | B | hundreds of GB; the biggest single scratch class |
 | `mark_duplicates` ×20 | `align/{sample}/{sample}.markdup.bam` | C | regenerable from sorted.bam; **the only declared deletable class left** — its information is fully subsumed by the bqsr BAM |
+| `mark_duplicates` ×20 | `align/{sample}/{sample}.markdup.bai` | C | declared Picard `--CREATE_INDEX` output; consumed by `bqsr_passthrough` |
 | `mark_duplicates` | `align/{sample}/{sample}.dup_metrics.txt` | **A** | library QC measurement; feeds the protected MultiQC report |
 | `bqsr` ×20 | `bqsr/{sample}/{sample}.recal.table` / `.bqsr.bam` / `.bqsr.bai` | **A** | analysis-ready BAMs every caller consumes (Mutect2/Manta/ASCAT/CNVkit/MSIsensor) — TCGA-style archive layer; ~1 TB cohort-wide, protected so re-analysis never means realignment |
 

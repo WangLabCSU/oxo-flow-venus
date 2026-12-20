@@ -252,7 +252,8 @@ def load_civic(variant_tsv, evidence_tsv, assertion_tsv):
                             reg_approval = a.get("regulatory_approval", "")
                             nccn = a.get("nccn_guideline", "")
                     sig = str(a.get("significance", ""))
-                    if "benign" in sig.lower() and "likely" not in sig.lower():
+                    if "benign" in sig.lower():
+                        # Includes Benign and Likely Benign (both AMP Tier IV).
                         benign = True
                     if t == "IV":
                         # AMP Tier IV is the benign/likely-benign category.
@@ -328,8 +329,14 @@ def aggregate_variants(variants, vids):
     best = min(rows, key=lambda v: (TIER_RANK.get(v["amp_tier"], 9),
                                     v["amp_level"], v["civic_variant"], v["gene"]))
     def union(field):
-        vals = sorted({str(v.get(field, "")) for v in rows if v.get(field, "")})
-        return ";".join(vals)
+        vals = set()
+        for v in rows:
+            val = v.get(field, "")
+            if isinstance(val, (set, list, tuple)):
+                vals.update(str(x) for x in val if x)
+            elif val:
+                vals.add(str(val))
+        return ";".join(sorted(vals))
     out = dict(best)
     for field in ("evidence_levels", "evidence_types", "therapies", "diseases",
                   "clinvar_ids", "amp_raw", "regulatory_approval",

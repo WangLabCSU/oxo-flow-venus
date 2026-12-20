@@ -243,8 +243,10 @@ os.chmod(rw, 0o755)
             self.assertIn(str(bam), args)
             self.assertNotIn("--bam", args)
             self.assertNotIn("--normalBam", args)
-            self.assertIn("tumorSV.vcf.gz", args_log.parent.joinpath("manta").joinpath(
-                "Pt01/results/variants").joinpath("tumorSV.vcf.gz").as_posix())
+            run_dir = args[args.index("--runDir") + 1]
+            self.assertEqual(Path(run_dir).as_posix(), "manta/Pt01")
+            self.assertTrue((td / run_dir / "results" / "variants" /
+                             "tumorSV.vcf.gz").exists())
             self.assertTrue(Path(outs[0]).exists())
             self.assertTrue(Path(outs[1]).exists())
             # delivery copies tumorSV to the truthful delivered path
@@ -317,6 +319,21 @@ if os.environ.get("DROP_CLASS2") != "1":
         with tempfile.TemporaryDirectory() as td:
             td, cfg, outs = self._setup(td, typed=True)
             sh = render("pvacseq_run", cfg)
+            proc = run_bash(sh, td, {"DROP_CLASS2": "1"})
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("class-II alleles typed but pvacseq wrote no MHC_Class_II",
+                          proc.stderr)
+            self.assertFalse(Path(outs[2]).exists())
+
+    def test_paired_class_ii_missing_table_fails(self):
+        with tempfile.TemporaryDirectory() as td:
+            td, cfg, outs = self._setup(td, typed=True)
+            normal = td / "hla" / "Pt01-B.alleles.tsv"
+            normal.write_text((td / "hla" / "Pt01-TD.alleles.tsv").read_text())
+            cfg = dict(cfg)
+            cfg["input[1]"] = str(normal)
+            cfg["control"] = "Pt01-B"
+            sh = render("pvacseq_run_paired", cfg)
             proc = run_bash(sh, td, {"DROP_CLASS2": "1"})
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("class-II alleles typed but pvacseq wrote no MHC_Class_II",
@@ -447,7 +464,73 @@ elif mode == "zero":
             self.assertFalse(Path(outs[0]).exists())
 
 
+class ExpandRuleShiftExecution(unittest.TestCase):
+    def test_ascat_cohort_shifts_helper_before_data_inputs(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td); tools = td / "tools"; tools.mkdir()
+            python_stub(tools / "collect_ascat.py", """
+import json, os, sys
+a = sys.argv[1:]
+with open(os.environ["STUB_ARGS_LOG"], "w") as fh:
+    json.dump(a, fh)
+open(a[a.index("--output") + 1], "w").write("out\\n")
+""")
+            d1 = td / "ascat/Pt01/purity_ploidy.tsv"; d1.parent.mkdir(parents=True); d1.write_text("x")
+            d2 = td / "ascat/Pt02/purity_ploidy.tsv"; d2.parent.mkdir(parents=True); d2.write_text("x")
+            out = td / "ascat/cohort_ascat.tsv"
+            log = td / "args.json"
+            sh = render("ascat_cohort", {
+                "input": f"{tools / 'collect_ascat.py'} {d1} {d2}",
+                "output[0]": str(out),
+                "config.venus_tools": str(tools),
+            })
+            proc = run_bash(sh, td, {"STUB_ARGS_LOG": str(log)})
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            args = json.loads(log.read_text())
+            self.assertEqual(args[:2], ["--inputs", str(d1)])
+            self.assertIn(str(d2), args)
+            self.assertNotIn(str(tools / "collect_ascat.py"), args)
+            self.assertTrue(out.exists())
+
+
 class BqsrAndScrnaGuards(unittest.TestCase):
+    def test_mark_duplicates_writes_metrics_and_picard_index(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td); bindir = td / "bin"; bindir.mkdir()
+            python_stub(bindir / "picard", """
+import json, os, sys
+a = sys.argv[1:]
+with open(os.environ["STUB_ARGS_LOG"], "w") as fh:
+    json.dump(a, fh)
+bam = a[a.index("-O") + 1]
+open(bam, "w").write("bam")
+open(bam[:-4] + ".bai", "w").write("bai")
+open(a[a.index("-M") + 1], "w").write("metrics")
+""")
+            base_paths(str(td), bindir)
+            bam_in = td / "align/S1/S1.sorted.bam"
+            bam_in.parent.mkdir(parents=True); bam_in.write_text("sorted")
+            outs = [str(td / "align/S1/S1.markdup.bam"),
+                    str(td / "align/S1/S1.markdup.bai"),
+                    str(td / "align/S1/S1.dup_metrics.txt")]
+            log = td / "args.json"
+            sh = render("mark_duplicates", {
+                "input": str(bam_in), "output[0]": outs[0],
+                "output[1]": outs[1], "output[2]": outs[2],
+                "sample": "S1", "effective_memory_mb": "1024",
+                "log": str(td / "logs/mark_dup.log"),
+            })
+            proc = run_bash(sh, td, {"STUB_ARGS_LOG": str(log)})
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            args = json.loads(log.read_text())
+            self.assertEqual(args[args.index("-M") + 1], outs[2])
+            self.assertEqual(args[args.index("-O") + 1], outs[0])
+            self.assertTrue(outs[2].endswith("dup_metrics.txt"))
+            self.assertEqual(args[args.index("--CREATE_INDEX") + 1], "true")
+            for o in outs:
+                self.assertTrue(Path(o).exists(), o)
+            self.assertEqual(Path(outs[2]).read_text(), "metrics")
+
     def test_bqsr_passthrough_requires_declared_picard_index(self):
         self.assertNotIn("samtools", RULES["bqsr_passthrough"]["shell"])
         self.assertIn("align/{sample}/{sample}.markdup.bai",

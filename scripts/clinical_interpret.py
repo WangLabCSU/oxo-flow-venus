@@ -405,6 +405,11 @@ def main():
             else:
                 ghit = r.get("gene_5_call") or r.get("gene_3_call")
                 intragenic = bool(g5) and bool(g3) and g5.upper() == g3.upper()
+                scoring = str(r.get("scoring", "") or "")
+                unfused_ev = (
+                    "tumorSV coordinate screen (unscored)"
+                    if ("tumorSV" in scoring or args.cohort_mode == "tumor_only")
+                    else f"{scoring or 'somaticSV'} coordinate screen")
                 biomarkers.append({
                     "class": "SV/fusion screening",
                     "biomarker": f"{r['fusion_candidate']} (screening signal)",
@@ -416,7 +421,7 @@ def main():
                                   if intragenic else
                                   f"un-resolved single breakpoint in {ghit}; "
                                   "NOT evidence of an actionable fusion")),
-                    "evidence": "tumorSV coordinate screen (unscored)",
+                    "evidence": unfused_ev,
                     "therapies_civic": "", "clinvar_sig": "",
                     "caveat": "no therapy mapping; confirm partner by RNA/long-read",
                     "civic_diseases": "", "evidence_types": "",

@@ -54,7 +54,7 @@ environment = { pixi = "envs/align/pixi.toml" }
 shell = """
 mkdir -p logs/mark_duplicates && \
 picard MarkDuplicates \
-    -I {input} -O {output[0]} -M {output[1]} \
+    -I {input} -O {output[0]} -M {output[2]} \
     --CREATE_INDEX true \
     --VALIDATION_STRINGENCY LENIENT \
     --TMP_DIR tmp/picard/{sample} \

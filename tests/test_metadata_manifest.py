@@ -60,6 +60,11 @@ class MetadataManifest(unittest.TestCase):
         self.assertNotIn("≥10 mut/Mb cutoff", readme)
         arcas = (REPO / "envs" / "arcas" / "pixi.toml").read_text()
         self.assertNotIn("does NOT exist", arcas)
+        venus = (REPO / "venus.oxoflow").read_text()
+        self.assertNotIn("via --coding-mb in tmb_from_maf.py", venus)
+        self.assertIn("--interval-set-rule INTERSECTION", venus)
+        artifacts = (REPO / "docs" / "artifacts.md").read_text()
+        self.assertIn("align/{sample}/{sample}.markdup.bai", artifacts)
 
 
 class RuleStaticContracts(unittest.TestCase):
@@ -84,6 +89,12 @@ class RuleStaticContracts(unittest.TestCase):
                          self.rules["hla_dna_rna_qc"]["input"])
         self.assertIn("{config.venus_tools}/hla_consistency.py",
                       self.rules["hla_dna_rna_qc"]["input"])
+
+    def test_merge_counts_declares_gtf_input(self):
+        r = self.rules["merge_counts"]
+        self.assertIn("{config.gencode_gtf}", r["input"])
+        self.assertIn('gtf="$1"; shift;', r["shell"])
+        self.assertIn('--gtf "$gtf"', r["shell"])
 
     def test_tmb_rule_passes_gtf_and_known_sample(self):
         r = self.rules["tmb_per_pair"]
