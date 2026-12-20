@@ -472,6 +472,41 @@ class SkippedWhenStatus(unittest.TestCase):
         self.assertIn('✓ success (1 instance(s))', row)
         self.assertIn('1 skipped (when false)', row)
 
+    def test_stale_cancelled_rr_on_completed_rule_is_success(self):
+        # Regression (2026-12-20): an earlier aborted invocation left a
+        # cancelled rule_runs record; a later run settled the rule via an
+        # outputs-up-to-date skip (checkpoint now lists it in
+        # completed_rules, no --provenance so no command was recorded).
+        rules = ('[[rules]]\nname = "msisensor_scan"\n'
+                 'shell = "msisensor-pro scan -d a -o b"\n')
+        cp = {
+            'rule_runs': {'msisensor_scan': {
+                'status': 'cancelled',
+                'skip_reason': "run aborted before this rule finished"}},
+            'when_verdicts': {},
+            'completed_rules': ['msisensor_scan'],
+            'skipped_attempts': {'msisensor_scan': 'outputs up-to-date'},
+        }
+        row = self._row(self._run(rules, cp), 'msisensor_scan')
+        self.assertIn('\u2713 success (1 instance(s))', row)
+        self.assertNotIn('cancelled', row)
+        # The tool is still attributed from the workflow template.
+        self.assertIn('MSIsensor', row)
+
+    def test_cancelled_rr_not_completed_stays_cancelled(self):
+        rules = ('[[rules]]\nname = "msisensor_scan"\n'
+                 'shell = "msisensor-pro scan -d a -o b"\n')
+        cp = {
+            'rule_runs': {'msisensor_scan': {
+                'status': 'cancelled',
+                'skip_reason': "run aborted before this rule finished"}},
+            'when_verdicts': {},
+            'completed_rules': [],
+            'skipped_attempts': {},
+        }
+        row = self._row(self._run(rules, cp), 'msisensor_scan')
+        self.assertIn('cancelled (1/1 instance(s)', row)
+
     def test_no_verdict_no_rr_stays_no_checkpoint_record(self):
         rules = ('[[rules]]\nname = "qc_fastp"\n'
                  'shell = "fastp -i a -o b"\n')
