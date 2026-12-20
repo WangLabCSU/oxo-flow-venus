@@ -14,7 +14,7 @@ reads these named columns (DictReader, so order is free; extra columns ok):
   Expression 'NA' passes, since we have no StarFusion expression).
 
 Rewrite rules for Manta BND records (deliver/{pair}.sv.vcf.gz = PASS paired
-deliverable, or deliver/{pair}.sv.candidate.vcf.gz = tumor-only):
+deliverable, or deliver/{pair}.sv.tumoronly.vcf.gz = tumor-only tumorSV):
 
   - MATEID pairs are deduplicated (Manta double-emits every BND); solo BNDs
     (mate record missing) and unparseable ALTs are skipped with a reason.
@@ -37,9 +37,11 @@ deliverable, or deliver/{pair}.sv.candidate.vcf.gz = tumor-only):
     breakpoint anchor bases are kept (Manta's REF-base convention); the
     strict VCF-spec reading would drop the mate's anchor and shift the
     junction by <=1 base -- immaterial downstream (pVACfuse re-scores the
-    8-11mers around the junction). A stop codon BEFORE the junction
-    drops the row (the fusion ORF ends there); stops after it are stripped
-    (pVACtools strips '*' itself). DNA-level approximation: a BND carries no
+    8-11mers around the junction). A stop codon BEFORE the junction drops
+    the row (the fusion ORF ends there); after the junction the peptide
+    terminates at the FIRST stop codon (a stop immediately at the junction is
+    rejected as no-ORF). Stops are never stripped to translate through them.
+    DNA-level approximation: a BND carries no
     transcript/splice evidence -- the FUSION_ID trace column and the
     header-only-when-empty honesty live in the rule, and RNA evidence from
     the fusion_screen module is the corroboration path.
@@ -48,8 +50,9 @@ deliverable, or deliver/{pair}.sv.candidate.vcf.gz = tumor-only):
     frameshift_fusion label.
   - read support from Manta FORMAT PR/SR alt counts of the TUMOR sample
     (--tumor-sample; auto-detected for single-sample VCFs = the tumor-only
-    deliverable, else the highest-PR+SR sample, logged). split_reads1/2 =
-    donor/acceptor SR, discordant_mates = donor PR.
+    tumorSV deliverable, else the highest-PR+SR sample, logged). split_reads1/2
+    = donor/acceptor SR, discordant_mates = donor PR. Tumor-only tumorSV VCFs
+    carry per-allele PR/SR FORMAT columns (unlike support-less candidateSV).
 
 Zero fusions is a valid outcome: header-only TSV, exit 0 -- the RULE owns
 the honest disclosure. Sequence access uses pysam (envs/pvac); tests inject
@@ -343,7 +346,14 @@ def build_fusion_row(rec, mate, mate_chrom, mate_pos, rec_side, mate_side,
     if "*" in aa[:cut]:
         note("stop codon before junction (ORF ends pre-junction)")
         return None
-    peptide = aa[:cut] + "|" + aa[cut:].replace("*", "")
+    tail = aa[cut:]
+    stop = tail.find("*")
+    if stop >= 0:
+        tail = tail[:stop]
+    if not tail:
+        note("stop codon immediately after junction (no acceptor ORF)")
+        return None
+    peptide = aa[:cut] + "|" + tail
     pr1 = alt_count(drec["fmt"].get(tumor, {}), "PR")
     sr1 = alt_count(drec["fmt"].get(tumor, {}), "SR")
     sr2 = alt_count(arec["fmt"].get(tumor, {}), "SR")
@@ -423,7 +433,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--vcf", required=True,
                     help="Manta BND VCF (.vcf.gz or .vcf): the PASS "
-                         "deliverable (paired) or candidateSV (tumor-only)")
+                         "deliverable (paired) or tumorSV (tumor-only)")
     ap.add_argument("--gencode", required=True, help="GENCODE GTF (gz ok)")
     ap.add_argument("--genome-fa", required=True,
                     help="reference FASTA for peptide translation")

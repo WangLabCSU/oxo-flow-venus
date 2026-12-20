@@ -5,7 +5,7 @@ Covers BND ALT-string parsing, GTF gene-span lookup incl. inclusive
 breakpoint boundaries, paired-pair matching (order-independent, `*` wildcard
 for either gene column, single-breakpoint label), MATEID mirror dedupe and
 coordinate-pair fallback dedupe, somatic filter honouring vs
---tumor-only unscored candidateSV labelling, and the output column contract.
+--tumor-only unscored tumorSV labelling, and the output column contract.
 
 Run: python3 tests/test_clinical_sv.py   (needs pandas + pysam;
 self-skips otherwise)
@@ -36,6 +36,7 @@ PAIRS = [
     ["ETV6", "NTRK3", "pan-cancer", "FDA/NMPA", "classic"],
     ["SLC34A2", "ROS1", "pan-cancer", "FDA/NMPA", "classic"],
     ["TPM3", "NTRK1", "pan-cancer", "FDA/NMPA", "classic"],
+    ["NTRK1", "*", "pan-cancer", "FDA/NMPA", "wildcard"],
 ]
 GTF_GENES = [
     ("chr3", 138000000, 138100000, "CLDN18"),
@@ -109,6 +110,16 @@ BND_FGFR2 = ("chr10", 121500000, "ev3", "A[chr7:99999999[", "PASS",
              "SVTYPE=BND;MATEID=ev4")
 BND_OUTSIDE = ("chr7", 99999999, "ev4", "]chr10:121500000]A", "PASS",
                "SVTYPE=BND;MATEID=ev3")
+# Intragenic NTRK1 BND: both breakpoints inside NTRK1 (chr1:156800000-156950000)
+BND_NTRK1_A = ("chr1", 156850000, "intra1", "A[chr1:156851000[", "PASS",
+               "SVTYPE=BND;MATEID=intra2")
+BND_NTRK1_B = ("chr1", 156851000, "intra2", "]chr1:156850000]A", "PASS",
+               "SVTYPE=BND;MATEID=intra1")
+# Intragenic FGFR2 BND (both breakpoints inside chr10:121480000-121520000)
+BND_FGFR2_A = ("chr10", 121500000, "intra3", "A[chr10:121501000[", "PASS",
+               "SVTYPE=BND;MATEID=intra4")
+BND_FGFR2_B = ("chr10", 121501000, "intra4", "]chr10:121500000]A", "PASS",
+               "SVTYPE=BND;MATEID=intra3")
 
 
 @unittest.skipUnless(HAVE_DEPS, "needs pandas + pysam")
@@ -224,8 +235,23 @@ class ClinicalSvCli(unittest.TestCase):
             _, rows = read_out(out)
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["scoring"],
-                             "candidateSV (unscored in tumor-only)")
+                             "tumorSV (unscored in tumor-only)")
             self.assertEqual(rows[0]["filter"], "MinSomaticScore")
+
+    def test_intragenic_bnds_are_rejected_not_actionable_fusions(self):
+        # Both breakpoints in the same gene (NTRK1 or FGFR2) must never match
+        # exact pair or wildcard panel rows; old code emitted NTRK1--NTRK1
+        # and FGFR2--FGFR2 with actionable therapy mapping.
+        with tempfile.TemporaryDirectory() as td:
+            recs = [BND_NTRK1_A, BND_NTRK1_B, BND_FGFR2_A, BND_FGFR2_B]
+            proc, out = self._run(td, recs)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            header, rows = read_out(out)
+            self.assertEqual(rows, [])
+            proc2, out2 = self._run(td, recs, extra=("--tumor-only",))
+            self.assertEqual(proc2.returncode, 0, proc2.stderr)
+            _, rows2 = read_out(out2)
+            self.assertEqual(rows2, [])
 
     def test_non_bnd_and_no_panel_hit_are_skipped(self):
         with tempfile.TemporaryDirectory() as td:

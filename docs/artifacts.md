@@ -43,7 +43,7 @@ EOF
 |---|---|---|---|
 | **A — protected** | Detection/measurement results, delivery artifacts, expensive report-facing products, archive-grade BAMs/matrices. Survive every clean. | `protected_output = [...]` | **693** (45%) |
 | **B — temporary scratch** | Fully regenerable intermediates, only feed downstream rules. Slated for automatic post-success deletion. | `temporary = true` | **840** (54%) |
-| **C — declared, deletable** | Intermediates without either marker. Deleted by `clean`, survive normal operation. | declared `output` only | **20** (1%) — only `align/{sample}/{sample}.markdup.bam` |
+| **C — declared, deletable** | Intermediates without either marker. Deleted by `clean`, survive normal operation. | declared `output` only | **20** (1%) in the historical CRC census, which predates later declared-unprotected outputs. Current rules add `align/{sample}/{sample}.markdup.bai` (×20), `qc/alignqc/{sample}.mosdepth.regions.bed.gz` (×20), `report/clinical/{pair_id}.gnomad.vcf.gz`, `report/clinical/{pair_id}.annotated.vcf.gz` (+ `.tbi`), and the declared-unprotected neoantigen/pVAC/HLA/MSI-frameshift intermediates listed in the per-rule tables below (those tables are authoritative; alignment alone is `align/{sample}/{sample}.markdup.bam` ×20 + `.markdup.bai` ×20 = 40 files). |
 | **D — undeclared leftovers** | Side products the engine never tracks. `clean` cannot see them. | not declared | logs + per-tool extras |
 
 ## What each strategy does to each class
@@ -98,7 +98,8 @@ chr-scattered pattern.
 | Rule (×n) | Output | Class | Notes |
 |---|---|---|---|
 | `bwa_mem2` ×20 | `align/{sample}/{sample}.sorted.bam` | B | hundreds of GB; the biggest single scratch class |
-| `mark_duplicates` ×20 | `align/{sample}/{sample}.markdup.bam` | C | regenerable from sorted.bam; **the only declared deletable class left** — its information is fully subsumed by the bqsr BAM |
+| `mark_duplicates` ×20 | `align/{sample}/{sample}.markdup.bam` | C | regenerable from sorted.bam; information is fully subsumed by the bqsr BAM |
+| `mark_duplicates` ×20 | `align/{sample}/{sample}.markdup.bai` | C | declared Picard `--CREATE_INDEX` output; consumed by `bqsr_passthrough` |
 | `mark_duplicates` | `align/{sample}/{sample}.dup_metrics.txt` | **A** | library QC measurement; feeds the protected MultiQC report |
 | `bqsr` ×20 | `bqsr/{sample}/{sample}.recal.table` / `.bqsr.bam` / `.bqsr.bai` | **A** | analysis-ready BAMs every caller consumes (Mutect2/Manta/ASCAT/CNVkit/MSIsensor) — TCGA-style archive layer; ~1 TB cohort-wide, protected so re-analysis never means realignment |
 
@@ -142,10 +143,10 @@ chr-scattered pattern.
 | Rule (×n) | Output | Class | Notes |
 |---|---|---|---|
 | `manta_paired` ×10 | `manta/{pair_id}/results/variants/somaticSV.vcf.gz` + `.tbi` | **A** | full scored somatic set behind the PASS-only delivery |
-| `manta_tumoronly` | `.../candidateSV.vcf.gz` + `.tbi` | — (would be A) | defined, 0 instances |
+| `manta_tumoronly` | `.../tumorSV.vcf.gz` + `.tbi` | — (would be A) | defined, 0 instances; Manta `--tumorBam` tumor-only mode with PR/SR support |
 | `sv_deliver_paired` ×10 | `deliver/{pair_id}.sv.vcf.gz` + `.tbi` | **A** | |
-| `sv_deliver_tumoronly` | `deliver/{pair_id}.sv.candidate.vcf.gz` + `.tbi` | — (would be A) | defined, 0 instances |
-| — | `manta/{pair_id}/workspace/`, `results/{evidence,stats}/`, run metadata, undeclared `results/variants/{candidateSV,candidateSmallIndels,diploidSV}.vcf.gz(.tbi)` | D | `diploidSV` = germline calls, worth archiving before manual rm |
+| `sv_deliver_tumoronly` | `deliver/{pair_id}.sv.tumoronly.vcf.gz` + `.tbi` | — (would be A) | defined, 0 instances |
+| — | `manta/{pair_id}/workspace/`, `results/{evidence,stats}/`, run metadata, undeclared `results/variants/{candidateSV,candidateSmallIndels,diploidSV}.vcf.gz(.tbi)` (paired) or `candidateSV`/`candidateSmallIndels` (tumor-only) | D | `diploidSV` = germline calls, worth archiving before manual rm |
 
 ### MSI (`rules/msi.oxoflow`)
 
@@ -203,7 +204,7 @@ chr-scattered pattern.
 | `pvacseq_run` ×pairs | `neoantigen/{pair_id}/filtered.tsv`, `alleles.txt` | (undeclared-class) | `run/` dir (MHC_Class_I predictions) is D-class scratch; carries the predictor-native immunogenicity score columns (PRIME/BigMHC_IM/BigMHC_EL/MixMHCpred) |
 | `neoantigen_report` ×pairs | `neoantigen/{pair_id}.{candidates.tsv,summary.tsv,report.md}` | (undeclared-class) | per-patient burden deliverables |
 | `pvacfuse_run_paired` ×pairs | `neoantigen/{pair_id}/{fuse.filtered.tsv,fuse.alleles.txt}` | (undeclared-class) | pVACfuse on Manta PASS SV via `manta_to_arriba.py`; `fuse_run/` scratch is D-class |
-| `pvacfuse_run_tumoronly` ×pairs | `neoantigen/{pair_id}/{fuse.candidate.filtered.tsv,fuse.alleles.txt}` | (undeclared-class) | complementary when-gate twin on candidateSV — distinct filename so unscored calls are never confused with PASS-scored ones |
+| `pvacfuse_run_tumoronly` ×pairs | `neoantigen/{pair_id}/{fuse.candidate.filtered.tsv,fuse.alleles.txt}` | (undeclared-class) | complementary when-gate twin on tumorSV — distinct filename so unscored calls are never confused with PASS-scored ones |
 | `scrna_corroboration` ×pairs | `scrna_corr/{pair_id}.tsv` (protected) | (undeclared-class) | opt-in `run_scrna_corr`; per-gene %positive from the pair's filter_feature.h5ad (no malignant annotation — caveat in report text) |
 | `neoantigen_report_scrna` ×pairs | (same 3 paths as `neoantigen_report`) | (undeclared-class) | complementary when-gate twin adding `--scrna-corr`; exactly one of the two runs per pair |
 | `msi_frameshift_page` ×1 | `report/msi_frameshift_cohort.{tsv,md}` | (undeclared-class) | MSI-H × frameshift join page; every missing cell is the explicit sentinel `not_available` (see `scripts/msi_frameshift_join.py`) |
@@ -260,7 +261,6 @@ convention the evidence/biomarker/therapy tables are declared
 
 | Path | Producer | Count (this cohort) |
 |---|---|---|
-| `align/{sample}/{sample}.markdup.bai` | Picard `--CREATE_INDEX` | 20 |
 | `manta/{pair_id}/workspace/`, `results/{evidence,stats}/`, `runWorkflow.py`, `*.config.pickle`, `workflow.*.log.txt` | Manta | 10 dirs |
 | `manta/{pair_id}/results/variants/{candidateSV,candidateSmallIndels,diploidSV}.vcf.gz(.tbi)` (paired) | Manta | ~5 files/pair |
 | `vcf.raw/{pair_id}/{chr}.vcf.gz.tbi` | auto-created scatter-VCF index (undeclared) — survives `clean` | 240 |

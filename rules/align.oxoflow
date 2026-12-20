@@ -40,6 +40,7 @@ when = "wildcard.assay == 'wgs'"
 input = ["align/{sample}/{sample}.sorted.bam"]
 output = [
     "align/{sample}/{sample}.markdup.bam",
+    "align/{sample}/{sample}.markdup.bai",
     "align/{sample}/{sample}.dup_metrics.txt",
 ]
 # Duplicate rate is a library QC measurement (goes into methods/QC review and
@@ -53,7 +54,7 @@ environment = { pixi = "envs/align/pixi.toml" }
 shell = """
 mkdir -p logs/mark_duplicates && \
 picard MarkDuplicates \
-    -I {input} -O {output[0]} -M {output[1]} \
+    -I {input} -O {output[0]} -M {output[2]} \
     --CREATE_INDEX true \
     --VALIDATION_STRINGENCY LENIENT \
     --TMP_DIR tmp/picard/{sample} \
@@ -114,12 +115,12 @@ gatk --java-options "-Xmx{effective_memory_mb}m" ApplyBQSR \
 # the ascat_cohort / ascat_cohort_tumoronly pair), so exactly one of the two
 # rules is instantiated per WGS sample on any config.
 #
-# Index handling: mark_duplicates creates align/{sample}/{sample}.markdup.bai
-# as an UNDECLARED side product (picard --CREATE_INDEX, see docs/cleanup.md
-# "undeclared leftovers"), so it cannot be declared as rule input — instead
-# the shell copies it when present and otherwise builds the index with
-# samtools (htslib ships in envs/varcall/pixi.toml). samtools index writes
-# BAI by default, matching the .bqsr.bai name bqsr consumers expect.
+# Index handling: mark_duplicates declares align/{sample}/{sample}.markdup.bai
+# as an output (picard --CREATE_INDEX writes it) and this twin declares it as
+# an input, so the engine guarantees the index exists. We copy it to the bqsr
+# path; there is no samtools fallback (envs/varcall has no samtools package —
+# the old fallback failed whenever the undeclared side-product index was
+# absent, and a missing Picard index must fail loudly instead).
 #
 # Storage decision — cp, not hardlink: mode-B cleanup (oxo-flow clean) and
 # the disk-pressure reclaim treat the markdup BAM as deletable scratch; a
@@ -131,7 +132,10 @@ gatk --java-options "-Xmx{effective_memory_mb}m" ApplyBQSR \
 name = "bqsr_passthrough"
 description = "Publish un-recalibrated markdup BAM under the bqsr/ paths (run_bqsr=false)"
 when = "config.run_bqsr == 'false' && wildcard.assay == 'wgs'"
-input = ["align/{sample}/{sample}.markdup.bam"]
+input = [
+    "align/{sample}/{sample}.markdup.bam",
+    "align/{sample}/{sample}.markdup.bai",
+]
 output = [
     "bqsr/{sample}/{sample}.recal.table",
     "bqsr/{sample}/{sample}.bqsr.bam",
@@ -153,11 +157,7 @@ environment = { pixi = "envs/varcall/pixi.toml" }
 shell = """
 mkdir -p bqsr/{sample} logs/bqsr_passthrough && \
 cp align/{sample}/{sample}.markdup.bam bqsr/{sample}/{sample}.bqsr.bam && \
-if [ -f align/{sample}/{sample}.markdup.bai ]; then \
-    cp align/{sample}/{sample}.markdup.bai bqsr/{sample}/{sample}.bqsr.bai; \
-  else \
-    samtools index bqsr/{sample}/{sample}.bqsr.bam; \
-  fi && \
+cp align/{sample}/{sample}.markdup.bai bqsr/{sample}/{sample}.bqsr.bai && \
 printf 'no-BQSR run (run_bqsr=false): markdup BAM published as-is under bqsr/, no recalibration model was fit\n' \
     > bqsr/{sample}/{sample}.recal.table
 """

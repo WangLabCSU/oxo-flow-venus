@@ -229,8 +229,13 @@ class GatedContract(unittest.TestCase):
                 sorted(a.get("protected_output", [])),
                 sorted(c.get("protected_output", [])),
                 f"{comp} protected_output mismatch")
-            self.assertEqual(c.get("input", []), [],
-                             f"{comp} companion must declare empty input")
+            # Companions must not depend on unproducible DATA inputs, but a
+            # helper-script declaration is required so helper edits invalidate
+            # a completed header-only output (audit: undeclared helpers).
+            data_inputs = [i for i in c.get("input", [])
+                           if not i.startswith("{config.venus_tools}/")]
+            self.assertEqual(data_inputs, [],
+                             f"{comp} companion must declare no data input")
 
     def test_hla_loh_cohort_companion_shares_outputs(self):
         a, c = RULES["hla_loh_cohort"], RULES["hla_loh_cohort_none"]
@@ -404,7 +409,12 @@ class GatedContract(unittest.TestCase):
                                      "amp_tier", "detail", "evidence",
                                      "therapies_civic", "clinvar_sig",
                                      "caveat", "civic_diseases",
-                                     "evidence_types", "nmpa_key"]))
+                                     "evidence_types", "nmpa_key",
+                                     "oncokb_level", "oncokb_treatment",
+                                     "oncokb_mutation_effect",
+                                     "oncokb_oncogenic", "oncokb_fda_level",
+                                     "oncokb_tumor_type",
+                                     "oncokb_data_version"]))
                 self.assertEqual(Path(ct).read_text().splitlines()[0],
                                  "\t".join([
                                      "pair_id", "biomarker", "therapy",

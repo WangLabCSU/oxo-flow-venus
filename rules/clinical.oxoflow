@@ -160,8 +160,8 @@ python {config.venus_tools}/clinical_cnv.py \
 
 # ---------------------------------------------------------------------------
 # SV: fusion candidates against the curated pair table. Paired cohorts use the
-# scored somaticSV delivery; tumor-only cohorts use candidateSV and the output
-# rows say so.
+# scored somaticSV delivery; tumor-only cohorts use tumorSV (unscored, with
+# PR/SR support) and the output rows say so.
 # ---------------------------------------------------------------------------
 [[rules]]
 name = "clinical_sv_fusions_paired"
@@ -190,10 +190,10 @@ python {config.venus_tools}/clinical_sv.py \
 
 [[rules]]
 name = "clinical_sv_fusions_tumoronly"
-description = "Fusion candidates from candidateSV (tumor-only cohorts; unscored)"
+description = "Fusion candidates from tumorSV (tumor-only cohorts; unscored)"
 input = [
     "{config.venus_tools}/clinical_sv.py",
-    "deliver/{pair_id}.sv.candidate.vcf.gz",
+    "deliver/{pair_id}.sv.tumoronly.vcf.gz",
     "{config.gencode_gtf}",
     "resources/clinical/actionable_fusion_pairs.tsv",
 ]
@@ -257,6 +257,8 @@ python {config.venus_tools}/clinical_interpret.py \
     --nmpa {input[7]} \
     --msi-cohort {input[8]} \
     --cohort-mode paired \
+    --pon '{config.pon}' \
+    --msi-mode "$(if [ -n "{config.target_bed}" ]; then echo wes; else echo wgs; fi)" \
     --tumor-type '{config.cohort_tumor_type}' \
     --kb-tag '{config.clinical_kb_tag}' \
     --out-biomarkers {output[0]} \
@@ -299,6 +301,7 @@ python {config.venus_tools}/clinical_interpret.py \
     --signatures {input[5]} \
     --nmpa {input[6]} \
     --cohort-mode tumor_only \
+    --pon '{config.pon}' \
     --tumor-type '{config.cohort_tumor_type}' \
     --kb-tag '{config.clinical_kb_tag}' \
     --out-biomarkers {output[0]} \
@@ -344,7 +347,7 @@ python {config.venus_tools}/clinical_cohort.py \
 [[rules]]
 name = "clinical_cohort_none"
 description = "Write header-only clinical cohort tables (zero-pair cohort)"
-input = []
+input = ["{config.venus_tools}/clinical_cohort.py"]
 output = [
     "report/clinical_cohort.tsv",
     "report/clinical_therapies_cohort.tsv",

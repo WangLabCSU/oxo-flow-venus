@@ -134,6 +134,11 @@ class PanelMatch(unittest.TestCase):
         hit, _ = fs.panel_match([{"gene_5": "*", "gene_3": "*"}], "A", "B")
         self.assertFalse(hit)
 
+    def test_intragenic_same_gene_rejected_before_wildcard(self):
+        panel = [{"gene_5": "NTRK1", "gene_3": "*"}]
+        self.assertEqual(fs.panel_match(panel, "NTRK1", "NTRK1"), (False, ""))
+        self.assertEqual(fs.panel_match(panel, "ntrk1", "NTRK1"), (False, ""))
+
 
 class Screen(unittest.TestCase):
     def test_aggregation_annotation_filters(self):
@@ -175,6 +180,24 @@ class Screen(unittest.TestCase):
         # default floor keeps the 3-read generic junction as supported
         self.assertTrue(any(r["evidence_class"] == "supported_3reads"
                             for r in default))
+
+    def test_intragenic_junction_is_skipped(self):
+        intra = (
+            # both junctions inside EGFR span (chr7:55086000-55087000),
+            # 3 unique reads would otherwise be a strong candidate / wildcard
+            "chr7\t55086200\t+\tchr7\t55086600\t+\t1\t0\t0\ti1\t"
+            "55086190\t30M10p30M\t55086590\t30M10p30M\tRGX\n"
+            "chr7\t55086200\t+\tchr7\t55086600\t+\t1\t0\t0\ti2\t"
+            "55086190\t30M10p30M\t55086590\t30M10p30M\tRGX\n"
+            "chr7\t55086200\t+\tchr7\t55086600\t+\t1\t0\t0\ti3\t"
+            "55086190\t30M10p30M\t55086590\t30M10p30M\tRGX\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            write_fixtures(tmp)
+            j = os.path.join(tmp, "intra.junction")
+            with open(j, "w") as fh:
+                fh.write(intra)
+            rows = run_screen(tmp, junction="intra.junction")
+        self.assertEqual(rows, [])
 
     def test_starfusion_format_header_skipped(self):
         with tempfile.TemporaryDirectory() as tmp:

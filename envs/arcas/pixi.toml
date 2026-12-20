@@ -7,10 +7,8 @@
 # compute deps of extract/genotype; git+git-lfs are only needed for the
 # one-time IMGT reference build, see scripts/prepare_arcas_ref.sh).
 #
-# Lock-gap declaration: envs/arcas/pixi.lock does NOT exist in this repo —
-# pixi.lock files are generated on the deployment server (no pixi in the dev
-# container). Run `pixi lock` inside envs/arcas on lab-wsx-in before the
-# first run.
+# Dependency closure: envs/arcas/pixi.lock is tracked alongside this manifest
+# (every venus module ships its lock; no lock gaps).
 [workspace]
 name = "venus-arcas"
 description = "arcasHLA RNA HLA typing for venus neoantigen module (venus#31 P1 item 3)"

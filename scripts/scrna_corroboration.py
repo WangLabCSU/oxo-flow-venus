@@ -145,11 +145,28 @@ def read_cluster_map(path, barcodes):
             c_bar = next((i for i, h in enumerate(lower)
                           if h in BARCODE_COLS), 0)
             c_cl = next((i for i, h in enumerate(lower)
-                         if h in CLUSTER_COLS), len(header) - 1)
+                         if h in CLUSTER_COLS), None)
+            if c_cl is None:
+                sys.exit(
+                    f"[scrna_corroboration] {path}: no recognized cluster "
+                    f"column (cluster/louvain/leiden/seurat_clusters); "
+                    f"columns: {header}")
             clus_of = {}
-            for row in reader:
-                if len(row) > max(c_bar, c_cl):
-                    clus_of[row[c_bar].strip()] = row[c_cl].strip()
+            for ln, row in enumerate(reader, 2):
+                if len(row) <= max(c_bar, c_cl):
+                    sys.exit(f"[scrna_corroboration] {path}: short row {ln}")
+                bc = row[c_bar].strip()
+                if not bc:
+                    sys.exit(f"[scrna_corroboration] {path}: empty barcode "
+                             f"at row {ln}")
+                if bc in clus_of:
+                    sys.exit(f"[scrna_corroboration] {path}: duplicate barcode "
+                             f"{bc!r} at row {ln} (last-wins would hide cells)")
+                cl = row[c_cl].strip()
+                if not cl:
+                    sys.exit(f"[scrna_corroboration] {path}: empty cluster "
+                             f"label for barcode {bc!r} at row {ln}")
+                clus_of[bc] = cl
     except (OSError, csv.Error) as exc:
         sys.exit(f"[scrna_corroboration] cluster file unreadable ({exc})")
 
@@ -167,6 +184,17 @@ def read_cluster_map(path, barcodes):
     def strip(bc):
         head, _, tail = bc.rpartition("-")
         return head if tail.isdigit() else bc
+
+    # Duplicate keys can also appear after stripping a 10x '-1' suffix (e.g.
+    # AAAC and AAAC-1 both present); fail rather than silently overwrite.
+    stripped = {}
+    for k in clus_of:
+        sk = strip(k)
+        if sk in stripped and stripped[sk] != k:
+            sys.exit(
+                f"[scrna_corroboration] {path}: barcodes {stripped[sk]!r} and "
+                f"{k!r} collide after '-<int>' suffix normalization")
+        stripped[sk] = k
 
     codes, labels = build(clus_of, lambda bc: bc)
     if (codes >= 0).sum() < 0.5 * len(barcodes):

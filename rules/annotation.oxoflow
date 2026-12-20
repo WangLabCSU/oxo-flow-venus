@@ -61,7 +61,7 @@ tabix -f -p vcf {output[0]}
 [[rules]]
 name = "vcf2maf"
 description = "Convert annotated VCF to MAF format"
-input = ["deliver/{pair_id}.somatic.pass.vep.vcf.gz"]
+input = ["deliver/{pair_id}.somatic.pass.vep.vcf.gz", "{config.venus_tools}/vcf2maf_light.py"]
 output = [
     "deliver/{pair_id}.maf",
 ]

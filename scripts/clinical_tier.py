@@ -49,27 +49,47 @@ CODE_KEEP = {"missense_variant", "synonymous_variant", "stop_gained", "stop_lost
              "splice_acceptor_variant", "splice_donor_variant",
              "transcript_ablation"}
 SUB_RE = re.compile(r"^([A-Z*])(\d+)([A-Z*])$")
-P_RE = re.compile(r"p\.([A-Za-z]{3})(\d+)([A-Za-z]{3})")
+P_RE = re.compile(r"^([A-Za-z]{3})(\d+)([A-Za-z]{3})$")
 PIECE_RE = re.compile(r"(?:[A-Za-z]{3}|[A-Z*])(\d+)")
 CSQ_FORMAT_RE = re.compile(r"Format[:=]\s*([^\">]+)")
 
 
 def _aa1(three):
-    return AA3TO1.get(three.lower(), three)
+    key = three.lower()
+    if key in AA3TO1:
+        return AA3TO1[key]
+    if key == "xaa":
+        return "X"
+    return ""
+
+
+def _hgvsp_core(hgvsp):
+    """Strip accession/p. and a predicted-change parenthesis pair, keeping
+    any trailing suffix (fs/del/ins/etc.) so callers can reject it."""
+    if not hgvsp:
+        return ""
+    s = str(hgvsp).split(":")[-1].strip()
+    if s.startswith("p."):
+        s = s[2:].strip()
+    if s.startswith("(") and s.endswith(")"):
+        s = s[1:-1].strip()
+    return s
 
 
 def norm_hgvsp_core(hgvsp):
-    """p.Thr315Ile -> T315I ; p.Glu384Ter -> E384* ; '' if unusual form."""
-    if not hgvsp:
+    """p.Thr315Ile -> T315I ; p.Glu384Ter -> E384* ; '' if unusual form.
+
+    Only a complete missense substitution is accepted.  Anchoring the full
+    core prevents p.Gly746ValfsTer12 from being indexed as G746V (the old
+    unanchored prefix match turned frameshifts into false missense keys)."""
+    s = _hgvsp_core(hgvsp)
+    m = P_RE.fullmatch(s)
+    if not m:
         return ""
-    s = hgvsp.split(":")[-1].strip()
-    if s.startswith("p."):
-        s = s[2:]
-    s = s.split("(")[0].strip()
-    m = P_RE.match("p." + s)
-    if m:
-        return f"{_aa1(m.group(1))}{m.group(2)}{_aa1(m.group(3))}"
-    return ""
+    a1, a3 = _aa1(m.group(1)), _aa1(m.group(3))
+    if not a1 or not a3:
+        return ""
+    return f"{a1}{m.group(2)}{a3}"
 
 
 def hgvsp_display(hgvsp):
@@ -78,10 +98,7 @@ def hgvsp_display(hgvsp):
     substitution normalizer has no exact key for them."""
     if not hgvsp:
         return ""
-    s = hgvsp.split(":")[-1].strip()
-    if s.startswith("p."):
-        s = s[2:]
-    return s.split("(")[0].strip()
+    return _hgvsp_core(hgvsp)
 
 
 def find_p_op(s):
@@ -109,10 +126,7 @@ def parse_p_interval(expr):
     nucleotide-only expressions -> None."""
     if not expr:
         return None
-    s = expr.split(":")[-1].strip()
-    if s.startswith("p."):
-        s = s[2:]
-    s = s.split("(")[0].strip()
+    s = _hgvsp_core(expr)
     if "fs" in s or "=" in s or "ext" in s:
         return None
     m, op = find_p_op(s)
@@ -130,15 +144,37 @@ def parse_p_interval(expr):
     return (op, min(a, b), max(a, b))
 
 
+def _hgvs_is_nonsubstitution(token):
+    """True when an HGVS description explicitly names a frameshift, indel,
+    duplication, synonymous or extension change (i.e. a non-missense event).
+    Used to suppress a misleading short CIViC name such as 'W288C' when the
+    authoritative hgvs_descriptions say p.Trp288CysfsTer12."""
+    core = _hgvsp_core(token)
+    if not core or norm_hgvsp_core(token):
+        return False
+    return any(op in core for op in ("fs", "del", "ins", "dup", "=", "ext",
+                                     "?", "Ter"))
+
+
 def civic_protein_keys(name, hgvs_field):
+    """Exact missense substitution keys only.
+
+    CIViC names use one-letter p.Xaa123Yaa (indels such as H773_V774insH do
+    not fullmatch); HGVS descriptions may be comma-separated and use
+    three-letter codes.  Frameshift/indel/synonymous/extension forms are
+    rejected: a frameshift is not evidence for the missense substitution
+    sharing its first amino acid.  When hgvs_descriptions explicitly describe
+    a non-substitution event, the short variant name is not trusted to create
+    a missense key either."""
     keys = set()
-    m = SUB_RE.match(name or "")
-    if m:
+    hgvs_tokens = [h.strip() for h in str(hgvs_field or "").split(",") if h.strip()]
+    hgvs_keys = {norm_hgvsp_core(h) for h in hgvs_tokens}
+    hgvs_keys.discard("")
+    hgvs_nonsub = any(_hgvs_is_nonsubstitution(h) for h in hgvs_tokens)
+    m = SUB_RE.fullmatch(str(name or "").strip())
+    if m and not hgvs_nonsub:
         keys.add(f"{m.group(1)}{m.group(2)}{m.group(3)}")
-    for h in (hgvs_field or "").split(","):
-        m = P_RE.search(h.strip())
-        if m:
-            keys.add(f"{_aa1(m.group(1))}{m.group(2)}{_aa1(m.group(3))}")
+    keys |= hgvs_keys
     return keys
 
 
@@ -215,14 +251,23 @@ def load_civic(variant_tsv, evidence_tsv, assertion_tsv):
                             amp_tier, amp_level, amp_raw = t, l, a.get("amp_category", "")
                             reg_approval = a.get("regulatory_approval", "")
                             nccn = a.get("nccn_guideline", "")
-                    if "benign" in str(a.get("significance", "")).lower():
+                    sig = str(a.get("significance", ""))
+                    if "benign" in sig.lower():
+                        # Includes Benign and Likely Benign (both AMP Tier IV).
                         benign = True
-        # evidence-level fallback: THERAPEUTIC (Predictive) items only — a
+                    if t == "IV":
+                        # AMP Tier IV is the benign/likely-benign category.
+                        benign = True
+        # Evidence-level fallback: THERAPEUTIC (Predictive) items only — a
         # Level-A prognostic item must not masquerade as an actionable Tier I.
+        # A benign-only variant is Tier IV before the non-therapeutic Tier-III
+        # fallback (audit: order-dependent benign classification).
         if not amp_tier:
             pred_levels = sorted(l for l, t in ev_pairs if t == "Predictive")
             if pred_levels:
                 amp_tier, amp_level = tier_from_evidence_level(pred_levels[0])
+            elif benign:
+                amp_tier = "IV"
             elif assert_any_tiered and not assert_predictive_seen:
                 amp_tier = "III"  # tiered assertions exist, none therapeutic
             elif ev_levels:
@@ -247,16 +292,62 @@ def load_civic(variant_tsv, evidence_tsv, assertion_tsv):
             "benign": benign,
         }
         for k in variants[vid]["protein_keys"]:
-            by_protein.setdefault((r["feature_name"].upper(), k), vid)
+            by_protein.setdefault((r["feature_name"].upper(), k), []).append(vid)
         for k in variants[vid]["interval_keys"]:
             by_interval.setdefault((r["feature_name"].upper(), k[0]), []).append(
                 (k[1], k[2], vid))
         for cid in clinv:
-            by_clinvar.setdefault(cid, vid)
+            by_clinvar.setdefault(cid, []).append(vid)
         if build == "GRCh38" and coord[0] and coord[1] and coord[3] and coord[4]:
             # normalize away chr prefixes on both sides (CIViC rows use "1")
-            by_coord[(coord[0].removeprefix("chr"), coord[1], coord[3], coord[4])] = vid
+            by_coord.setdefault(
+                (coord[0].removeprefix("chr"), coord[1], coord[3], coord[4]),
+                []).append(vid)
     return variants, by_protein, by_clinvar, by_coord, by_interval
+
+
+TIER_RANK = {"I": 0, "II": 1, "III": 2, "IV": 3, "": 4}
+
+
+def aggregate_variants(variants, vids):
+    """Merge all CIViC rows matched for one protein/ID/coordinate key.
+
+    CIViC often stores the same protein substitution on more than one variant
+    record (different transcripts/aliases).  Indexing with first-row-wins made
+    the result depend on TSV row order; union the evidence-bearing fields and
+    choose the best tier deterministically.  Singleton keys return the exact
+    original record (no behaviour change for ordinary matches)."""
+    unique = []
+    for v in vids:
+        if v in variants and v not in unique:
+            unique.append(v)
+    if not unique:
+        return None
+    if len(unique) == 1:
+        return dict(variants[unique[0]])
+    rows = [variants[v] for v in unique]
+    best = min(rows, key=lambda v: (TIER_RANK.get(v["amp_tier"], 9),
+                                    v["amp_level"], v["civic_variant"], v["gene"]))
+    def union(field):
+        vals = set()
+        for v in rows:
+            val = v.get(field, "")
+            if isinstance(val, (set, list, tuple)):
+                vals.update(str(x) for x in val if x)
+            elif val:
+                vals.add(str(val))
+        return ";".join(sorted(vals))
+    out = dict(best)
+    for field in ("evidence_levels", "evidence_types", "therapies", "diseases",
+                  "clinvar_ids", "amp_raw", "regulatory_approval",
+                  "nccn_guideline", "civic_variant"):
+        out[field] = union(field)
+    out["protein_keys"] = set().union(*(v["protein_keys"] for v in rows))
+    out["interval_keys"] = set().union(*(v["interval_keys"] for v in rows))
+    # only benign when every duplicate row says so; an actionable row must
+    # never be erased by a benign alias record.
+    out["benign"] = all(v["benign"] for v in rows)
+    return out
 
 
 def csq_field_names(vcf):
@@ -346,14 +437,20 @@ def main():
         clinvar_sig = _sig if isinstance(_sig, str) else (";".join(_sig) if _sig else "")
 
         vid = basis = None
+        matched_vids = []
         hit = by_protein.get((gene.upper(), hgvsp)) if hgvsp else None
         if hit:
-            vid, basis = hit, f"protein:{gene}:{hgvsp}"
+            vid, basis = hit[0], f"protein:{gene}:{hgvsp}"
+            matched_vids = hit
         elif clinvar_id and clinvar_id in by_clinvar:
-            vid, basis = by_clinvar[clinvar_id], f"clinvar:{clinvar_id}"
+            vid = by_clinvar[clinvar_id][0]
+            basis = f"clinvar:{clinvar_id}"
+            matched_vids = by_clinvar[clinvar_id]
         elif (rec.chrom.removeprefix("chr"), str(rec.pos), rec.ref, rec.alts[0]) in by_coord:
-            vid = by_coord[(rec.chrom.removeprefix("chr"), str(rec.pos), rec.ref, rec.alts[0])]
+            ckey = (rec.chrom.removeprefix("chr"), str(rec.pos), rec.ref, rec.alts[0])
+            vid = by_coord[ckey][0]
             basis = "grch38_coord"
+            matched_vids = by_coord[ckey]
         else:
             # issue #30: in-frame indel/delins/dup — match by AA-interval
             # overlap (same op class); nearest-interval candidate wins.
@@ -375,6 +472,7 @@ def main():
                     cands.sort(key=lambda t: (abs(t[0] - qs) + abs(t[1] - qe), str(t[2])))
                     cs, ce, vid = cands[0]
                     basis = f"interval:{qop}:{cs}-{ce}"
+                    matched_vids = [v for c1, c2, v in cands if (c1, c2) == (cs, ce)]
         base = {
             "chrom": rec.chrom, "pos": rec.pos, "ref": rec.ref, "alt": rec.alts[0],
             "gene": gene,
@@ -399,7 +497,9 @@ def main():
                          "amp_tier": "III", "amp_level": "", "evidence_source": "",
                          "tier_basis": "no_kb_match"})
             continue
-        v = variants[vid]
+        # Aggregate alias rows for the same lookup key deterministically.
+        vid = ";".join(sorted(set(matched_vids)))
+        v = aggregate_variants(variants, matched_vids)
         # a benign-only assertion must not erase an actionable tier from the
         # same variant; flip to IV only when nothing actionable was derived
         tier = v["amp_tier"]

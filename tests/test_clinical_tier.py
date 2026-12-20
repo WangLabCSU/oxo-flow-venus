@@ -5,7 +5,9 @@ Run: python3 tests/test_clinical_tier.py   (needs pandas + pysam)
 Integration fixtures mirror the CIViC monthly-dump TSV column contract used
 by load_civic() and a minimal VEP-style CSQ VCF.
 """
+import csv
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -208,6 +210,147 @@ class Integration(unittest.TestCase):
         # audit M1: pysam returns a scalar str for Number=. String INFO;
         # char-joining it used to corrupt the value and zero the germline screen
         self.assertEqual(self.by_pos["55191822"]["clinvar_sig"], "Pathogenic")
+
+
+class AuditG4Regression(unittest.TestCase):
+    """Regression tests for the G4 scientific-audit findings in clinical_tier."""
+
+    def _run_vcf(self, tmp, vcf_lines, var_rows, ev_rows=(), as_rows=()):
+        var_p = os.path.join(tmp, "var.tsv")
+        ev_p = os.path.join(tmp, "ev.tsv")
+        as_p = os.path.join(tmp, "as.tsv")
+        out_p = os.path.join(tmp, "out.tsv")
+        tsv(var_p, VARIANT_COLS, var_rows)
+        tsv(ev_p, EVIDENCE_COLS, ev_rows)
+        tsv(as_p, ASSERTION_COLS, as_rows)
+        vcf_p = os.path.join(tmp, "in.vcf")
+        header = [
+            "##fileformat=VCFv4.2", "##contig=<ID=chr7>",
+            "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Format: "
+            "SYMBOL|Consequence|HGVSp\">",
+            "##INFO=<ID=AF,Number=A,Type=Float,Description=\"gnomAD AF\">",
+            "##INFO=<ID=CLNSIG,Number=.,Type=String,Description=\"ClinVar\">",
+            "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"G\">",
+            "##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"AD\">",
+            "##FORMAT=<ID=DP,Number=1,Type=Integer,Description=\"DP\">",
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tTUMOR",
+        ]
+        with open(vcf_p, "w") as fh:
+            fh.write("\n".join(header) + "\n" + "\n".join(vcf_lines) + "\n")
+        proc = subprocess.run(
+            [sys.executable,
+             os.path.join(os.path.dirname(__file__), "..", "scripts",
+                          "clinical_tier.py"),
+             "--vcf", vcf_p, "--civic-variant-tsv", var_p,
+             "--civic-evidence-tsv", ev_p, "--civic-assertion-tsv", as_p,
+             "--out", out_p], capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise AssertionError(proc.stderr)
+        with open(out_p) as fh:
+            return list(csv.DictReader(fh, delimiter="\t"))
+
+    def test_frameshift_and_indel_hgvsp_do_not_make_missense_keys(self):
+        self.assertEqual(ct.norm_hgvsp_core("ENSP:p.Gly746ValfsTer12"), "")
+        self.assertEqual(ct.norm_hgvsp_core("p.Ala56GlyfsTer74"), "")
+        self.assertEqual(ct.norm_hgvsp_core("p.Glu746_Ala750del"), "")
+        self.assertEqual(ct.norm_hgvsp_core("p.Glu746_Ala750delinsSer"), "")
+        self.assertEqual(ct.norm_hgvsp_core("p.Gly12="), "")
+        self.assertEqual(ct.norm_hgvsp_core("p.Leu858Arg"), "L858R")
+        self.assertEqual(ct.norm_hgvsp_core("p.(Leu858Arg)"), "L858R")
+        self.assertEqual(ct.civic_protein_keys(
+            "W288C", "NP_002511.1:p.Trp288CysfsTer12"), set())
+        self.assertEqual(ct.civic_protein_keys(
+            "K159S", "NP_000259.1:p.Lys159Serfs"), set())
+        self.assertEqual(ct.civic_protein_keys(
+            "L858R", "NP_005219.2:p.Leu858Arg"), {"L858R"})
+
+    def test_frameshift_variant_does_not_inherit_missense_civic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = self._run_vcf(
+                tmp,
+                ["chr7\t55191822\t.\tG\tA\t100\tPASS\t"
+                 "CSQ=EGFR|missense_variant|ENSP:p.Leu858Arg\t"
+                 "GT:AD:DP\t0/1:30,70:100"],
+                [("v1", "EGFR", "L858R", "NP:p.Leu858Arg", "", "mp1",
+                  "", "", "", "", "", "", "")],
+                [("mp1", "osimertinib", "NSCLC", "A", "Predictive")])
+            self.assertEqual(rows[0]["civic_variant"], "L858R")
+            # Query a frameshift at the same residue: no missense key match
+            rows2 = self._run_vcf(
+                tmp,
+                ["chr7\t55191822\t.\tG\tA\t100\tPASS\t"
+                 "CSQ=EGFR|frameshift_variant|ENSP:p.Leu858ArgfsTer10\t"
+                 "GT:AD:DP\t0/1:30,70:100"],
+                [("v1", "EGFR", "L858R", "NP:p.Leu858Arg", "", "mp1",
+                  "", "", "", "", "", "", "")],
+                [("mp1", "osimertinib", "NSCLC", "A", "Predictive")])
+            self.assertEqual(rows2[0]["civic_variant"], "")
+            self.assertEqual(rows2[0]["tier_basis"], "no_kb_match")
+
+    def test_duplicate_protein_keys_aggregate_order_independently(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            vrows = [
+                ("vA", "EGFR", "L858R", "", "", "mpA", "", "", "", "", "", "", ""),
+                ("vB", "EGFR", "L858R", "", "", "mpB", "", "", "", "", "", "", ""),
+            ]
+            erows = [
+                ("mpA", "drugA", "diseaseA", "A", "Predictive"),
+                ("mpB", "drugB", "diseaseB", "B", "Predictive"),
+            ]
+            arows = [("mpA", "", "", "Tier I - Level A", "Predictive", "", "", "")]
+            vcf = ["chr7\t55191822\t.\tG\tA\t100\tPASS\t"
+                   "CSQ=EGFR|missense_variant|ENSP:p.Leu858Arg\t"
+                   "GT:AD:DP\t0/1:30,70:100"]
+            out1 = self._run_vcf(tmp, vcf, vrows, erows, arows)
+            out2 = self._run_vcf(tmp, vcf, list(reversed(vrows)),
+                                 list(reversed(erows)), arows)
+            self.assertEqual(out1[0]["civic_therapies"], "drugA;drugB")
+            self.assertEqual(out1[0]["civic_therapies"], out2[0]["civic_therapies"])
+            self.assertEqual(out1[0]["civic_diseases"], "diseaseA;diseaseB")
+            self.assertEqual(out1[0]["amp_tier"], out2[0]["amp_tier"])
+            self.assertEqual(out1[0]["civic_variant"], "L858R")
+            self.assertEqual(out1[0]["civic_variant_id"], "vA;vB")
+            self.assertEqual(out2[0]["civic_variant_id"], "vA;vB")
+
+    def test_benign_tier_iv_before_nontherapeutic_tier_iii_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            var_p = os.path.join(tmp, "var.tsv")
+            ev_p = os.path.join(tmp, "ev.tsv")
+            as_p = os.path.join(tmp, "as.tsv")
+            tsv(var_p, VARIANT_COLS, [
+                ("v1", "TP53", "R175H", "", "", "mp1", "", "", "", "", "", "", ""),
+                ("v2", "EGFR", "L858R", "", "", "mp2", "", "", "", "", "", "", ""),
+                ("v3", "NF2", "K159S", "", "", "mp3", "", "", "", "", "", "", ""),
+            ])
+            tsv(ev_p, EVIDENCE_COLS, [])
+            tsv(as_p, ASSERTION_COLS, [
+                ("mp1", "", "", "Tier IV", "Prognostic", "", "", ""),
+                ("mp2", "", "", "Tier II - Level C", "Predictive", "", "", ""),
+                ("mp2", "", "", "Tier IV", "Prognostic", "", "", "Benign"),
+                ("mp3", "", "", "", "Prognostic", "", "", "Likely Benign"),
+            ])
+            variants, by_protein, *_ = ct.load_civic(var_p, ev_p, as_p)
+            self.assertEqual(variants["v1"]["amp_tier"], "IV")
+            self.assertEqual(variants["v2"]["amp_tier"], "II")
+            self.assertTrue(variants["v2"]["benign"])  # marker set, actionable II preserved
+            self.assertTrue(variants["v3"]["benign"])
+            self.assertEqual(variants["v3"]["amp_tier"], "IV")
+
+    def test_aggregate_union_keeps_clinvar_ids_as_scalar_string(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            var_p = os.path.join(tmp, "var.tsv")
+            ev_p = os.path.join(tmp, "ev.tsv")
+            as_p = os.path.join(tmp, "as.tsv")
+            tsv(var_p, VARIANT_COLS, [
+                ("vA", "EGFR", "L858R", "", "", "mpA", "111", "", "", "", "", "", ""),
+                ("vB", "EGFR", "L858R", "", "", "mpB", "222", "", "", "", "", "", ""),
+            ])
+            tsv(ev_p, EVIDENCE_COLS, [])
+            tsv(as_p, ASSERTION_COLS, [])
+            variants, by_protein, *_ = ct.load_civic(var_p, ev_p, as_p)
+            agg = ct.aggregate_variants(variants, by_protein[("EGFR", "L858R")])
+            self.assertEqual(agg["clinvar_ids"], "111;222")
+            self.assertNotIn("{", agg["clinvar_ids"])
 
 
 if __name__ == "__main__":

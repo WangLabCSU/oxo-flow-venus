@@ -25,17 +25,39 @@ def main() -> int:
     ap.add_argument("--output", required=True)
     args = ap.parse_args()
 
-    # cluster.csv: usually barcode,cluster (column names vary by version)
+    # cluster.csv: usually barcode,cluster.  Only recognized cluster column
+    # names are accepted: never fall back to the last column (dnbc4tools'
+    # last column is often "Predicted cell type", not a cluster label).
     with open(args.cluster) as fh:
         reader = csv.reader(fh)
         header = next(reader)
-        col_c = next((i for i, h in enumerate(header)
-                      if h.lower() in ("cluster", "louvain", "leiden", "seurat_clusters")),
-                     len(header) - 1)
+        lower = [h.strip().lower() for h in header]
+        col_c = next((i for i, h in enumerate(lower)
+                      if h in ("cluster", "louvain", "leiden", "seurat_clusters")), None)
+        if col_c is None:
+            sys.exit(
+                f"[scrna_qc_cluster] {args.cluster}: no recognized cluster "
+                f"column (cluster/louvain/leiden/seurat_clusters); columns: "
+                f"{header}")
+        col_b = next((i for i, h in enumerate(lower)
+                      if h in ("barcode", "cell", "cell_id", "cell_barcode")), 0)
         counts: Counter[str] = Counter()
-        for row in reader:
-            if len(row) > col_c:
-                counts[row[col_c]] += 1
+        seen_barcodes: set[str] = set()
+        for ln, row in enumerate(reader, 2):
+            if len(row) <= col_c:
+                sys.exit(f"[scrna_qc_cluster] {args.cluster}: short row {ln}")
+            bc = row[col_b].strip() if len(row) > col_b else ""
+            if bc:
+                if bc in seen_barcodes:
+                    sys.exit(
+                        f"[scrna_qc_cluster] {args.cluster}: duplicate barcode "
+                        f"{bc!r} at row {ln} (would double-count cells)")
+                seen_barcodes.add(bc)
+            cl = row[col_c].strip()
+            if not cl:
+                sys.exit(f"[scrna_qc_cluster] {args.cluster}: empty cluster "
+                         f"label at row {ln}")
+            counts[cl] += 1
 
     total = sum(counts.values()) or 1
 

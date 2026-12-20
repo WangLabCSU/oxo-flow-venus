@@ -310,6 +310,7 @@ printf '[wgs_verifybamid2_notrun] run_verifybamid2=false\n' > logs/wgs_verifybam
 [[rules]]
 name = "wgs_alignqc_summary"
 description = "Collect per-sample WGS alignment QC into cohort table (incl. sex check)"
+input = ["{config.venus_tools}/collect_alignqc.py"]
 expand_inputs = [
     { pattern = "qc/alignqc/{sample}.flagstat", variables = { sample = "config.samples_DNA" } },
     { pattern = "qc/alignqc/{sample}.stats", variables = { sample = "config.samples_DNA" } },
@@ -326,9 +327,10 @@ threads = 2
 memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
 shell = """
+set -- {input}; shift; \
 mkdir -p qc/alignqc logs && \
 python {config.venus_tools}/collect_alignqc.py \
-    --inputs {input} \
+    --inputs "$@" \
     --output {output} \
     2> {log}
 """

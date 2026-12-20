@@ -174,25 +174,40 @@ def resolve_sample_columns(
 ) -> tuple[int, int]:
     """Return (tumor_col, normal_col) offsets into the data columns.
 
-    Match by name against the #CHROM sample list; fall back to sensible
-    defaults when the header names do not carry the requested ids.
-    """
-    tumor = samples.index(tumor_id) if tumor_id in samples else -1
-    normal = samples.index(normal_id) if normal_id and normal_id in samples else -1
-    if tumor >= 0 and normal >= 0:
-        return tumor, normal
-    if tumor >= 0:
-        other = [i for i in range(len(samples)) if i != tumor]
-        return tumor, (other[0] if other else -1)
-    if normal >= 0:
-        other = [i for i in range(len(samples)) if i != normal]
-        return (other[0] if other else -1), normal
-    if len(samples) == 1:
+    Match BY NAME against the #CHROM sample list.  When multi-sample IDs do
+    not match the requested tumor/normal IDs, fail closed instead of guessing
+    a normal-first/tumor-second order (a silent VAF/depth swap would corrupt
+    every downstream MAF/TMB/clinical result).  A single-sample VCF is valid
+    for tumor-only mode when its ID matches --tumor-id (or --normal-id is
+    empty and --tumor-id matches); an ID mismatch is an error."""
+    if tumor_id in samples:
+        tumor = samples.index(tumor_id)
+        if normal_id:
+            if normal_id in samples and normal_id != tumor_id:
+                return tumor, samples.index(normal_id)
+            if len(samples) == 1:
+                return tumor, -1
+            raise ValueError(
+                f"VCF samples {samples} do not contain requested normal id "
+                f"{normal_id!r} (tumor id {tumor_id!r} matched)")
+        if len(samples) == 1:
+            return tumor, -1
+        # tumor-only with additional unidentified sample columns: refuse to
+        # guess which extra column is the normal
+        raise ValueError(
+            f"VCF has {len(samples)} samples {samples} but no --normal-id; "
+            f"cannot choose the tumor column safely")
+    if normal_id and normal_id in samples:
+        if len(samples) == 1:
+            return -1, samples.index(normal_id)
+        raise ValueError(
+            f"VCF samples {samples} do not contain requested tumor id "
+            f"{tumor_id!r} (normal id {normal_id!r} matched)")
+    if len(samples) == 1 and not tumor_id and not normal_id:
         return 0, -1
-    if len(samples) == 2:
-        # Mutect2 convention on this pipeline: normal first, tumor second.
-        return 1, 0
-    return 0, 1 if len(samples) > 1 else -1
+    raise ValueError(
+        f"VCF sample columns {samples} do not match requested tumor id "
+        f"{tumor_id!r} / normal id {normal_id!r}; refusing to guess")
 
 
 def main() -> int:
@@ -231,7 +246,11 @@ def main() -> int:
             data = f[9:]
             if not samples:
                 samples = [f"sample_{i}" for i in range(len(data))]
-            t_col, n_col = resolve_sample_columns(samples, args.tumor_id, args.normal_id)
+            try:
+                t_col, n_col = resolve_sample_columns(
+                    samples, args.tumor_id, args.normal_id)
+            except ValueError as exc:
+                sys.exit(f"[vcf2maf_light] {exc}")
 
             def fields_at(col: int) -> dict[str, str]:
                 if col < 0 or col >= len(data):

@@ -39,7 +39,7 @@ TOOL_META = {
     "configManta": ("Manta", "Chen et al. 2016, Nat Methods"),
     "runWorkflow": ("Manta", "Chen et al. 2016, Nat Methods"),
     "msi": ("MSIsensor", "Niu et al. 2014, Bioinformatics"),
-    "signature": ("SigProfiler", "Bergstrom et al. 2019, Nature"),
+    "signature": ("in-house SBS96 NNLS", "Alexandrov et al. 2020, Nature (COSMIC v3.1 profiles)"),
     "STAR": ("STAR", "Dobin et al. 2013, Genome Biology"),
     "featureCounts": ("featureCounts", "Liao et al. 2014, Bioinformatics"),
     "mosdepth": ("mosdepth", "Pedersen & Quinlan 2018, Bioinformatics"),

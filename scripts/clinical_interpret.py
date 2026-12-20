@@ -14,8 +14,9 @@ table (resources/clinical/nmpa_oncology_approvals.tsv) carries a
   - allele-specific keys (KRAS G12C, BRAF V600E, PIK3CA hotspots) match only
     the named protein change, never other variants in the same gene
   - MSI/TMB therapies attach only to the POSITIVE status (never MSS / not-H)
-  - fusion therapies require a RESOLVED two-gene call; single-breakpoint
-    candidateSV hits are "screening signals" (un-tiered, no therapy mapping)
+  - fusion therapies require a RESOLVED two-gene call of two DISTINCT genes;
+    single-breakpoint/intragenic tumorSV hits are "screening signals"
+    (un-tiered, no therapy mapping)
   - ERBB2 amplification carries an IHC/FISH-concordance requirement
   - context_only rows (trial-only / historical-threshold) are emitted with
     context_only=true and never as Tier I/II evidence
@@ -29,6 +30,7 @@ All tumor-only outputs carry the putative-somatic caveat. Missing inputs
 """
 import argparse
 import os
+import re
 import sys
 
 import pandas as pd
@@ -40,7 +42,10 @@ TIER_ORDER = {"I": 0, "II": 1, "III": 2, "IV": 3, "": 4}
 # roll-up schema never varies between samples. Non-destructive (empty only).
 BM_COLS = ["class", "biomarker", "amp_tier", "detail", "evidence",
            "therapies_civic", "clinvar_sig", "caveat", "civic_diseases",
-           "evidence_types", "nmpa_key"]
+           "evidence_types", "nmpa_key",
+           "oncokb_level", "oncokb_treatment", "oncokb_mutation_effect",
+           "oncokb_oncogenic", "oncokb_fda_level", "oncokb_tumor_type",
+           "oncokb_data_version"]
 TMB_HIGH_FDA = 13.0        # FDA label since 2026-10-16 traditional approval
 TMB_HIGH_LEGACY = 10.0     # historical AMP/ASCO/CAP context (no longer label)
 VAF_REPORT_FLOOR = 0.05
@@ -65,13 +70,57 @@ def msi_status_from_cohort(path, patient):
             str(r.get("msi_status_wes", "") or ""))
 
 
+def read_tsv_state(path):
+    """Return (DataFrame, state) with state in {"missing", "ok", "error"}.
+
+    A present header-only table is state "ok" with an empty DataFrame, which
+    is materially different from a missing/unreadable input (zero calls vs
+    not_run).  Unreadable present files fail closed at call sites."""
+    if not path or not os.path.exists(path):
+        return pd.DataFrame(), "missing"
+    try:
+        return pd.read_csv(path, sep="\t", dtype=str).fillna(""), "ok"
+    except Exception as exc:
+        sys.stderr.write(f"[clinical_interpret] WARN unreadable {path}: {exc}\n")
+        return pd.DataFrame(), "error"
+
+
 def read_tsv(path):
-    if path and os.path.exists(path):
-        try:
-            return pd.read_csv(path, sep="\t", dtype=str).fillna("")
-        except Exception as exc:
-            sys.stderr.write(f"[clinical_interpret] WARN unreadable {path}: {exc}\n")
-    return pd.DataFrame()
+    return read_tsv_state(path)[0]
+
+
+def classify_clinvar_sig(sig):
+    """Token-aware ClinVar CLNSIG classification.
+
+    Returns one of pathogenic / likely_pathogenic / conflicting / benign /
+    other.  Conflicting interpretations (including the substring
+    'pathogenicity') are never counted as pathogenic; likely pathogenic is
+    reported separately from pathogenic."""
+    raw = str(sig or "").strip()
+    if not raw:
+        return "other"
+    tokens = [re.sub(r"[_.,]+", " ", t).strip()
+              for t in re.split(r"[|;/,]", raw.lower())]
+    tokens = [t for t in tokens if t]
+    if any(t.startswith("conflicting") for t in tokens):
+        return "conflicting"
+    pathogenic = likely = benign = False
+    for t in tokens:
+        words = t.split()
+        if "pathogenic" in words:
+            if "likely" in words:
+                likely = True
+            else:
+                pathogenic = True
+        if "benign" in words:
+            benign = True
+    if pathogenic:
+        return "pathogenic"
+    if likely:
+        return "likely_pathogenic"
+    if benign:
+        return "benign"
+    return "other"
 
 
 def _num(value):
@@ -144,7 +193,7 @@ def emit_therapies(rows_out, biomarker, civic_therapies, nmpa, nmpa_key,
                 "biomarker": biomarker, "therapy": n["therapy"],
                 "target_or_context": n["biomarker_key"],
                 "region_or_approval": region,
-                "line_or_level": f"{n['line']} | {n['guideline_context']}",
+                "line_or_level": f"{n['line']}; {n['guideline_context']}",
                 "requires": n.get("requires", ""),
                 "source": f"NMPA/CSCO curated ({n.get('as_of', '')})",
                 "kb_tag": kb_tag})
@@ -170,12 +219,20 @@ def main():
                          "scoping, every row emitted (pre-scope behaviour).")
     ap.add_argument("--cohort-mode", default="tumor_only", choices=["tumor_only", "paired"],
                     help="affects somatic-quality caveats (audit m1)")
+    ap.add_argument("--pon", default="",
+                    help="configured panel-of-normals path used by Mutect2 "
+                         "(reported in the TMB provenance detail)")
+    ap.add_argument("--msi-mode", default="wgs", choices=["wgs", "wes"],
+                    help="assay mode for the raw MSI fallback cutoff "
+                         "(WGS 3.5%%, WES 15%%)")
     ap.add_argument("--kb-tag", default="")
     ap.add_argument("--out-biomarkers", required=True)
     ap.add_argument("--out-therapies", required=True)
     args = ap.parse_args()
 
-    snv = read_tsv(args.snv_evidence)
+    snv, snv_state = read_tsv_state(args.snv_evidence)
+    if snv_state == "error":
+        raise SystemExit(f"[clinical_interpret] SNV evidence table is unreadable: {args.snv_evidence}")
     cnv = read_tsv(args.cnv_evidence)
     sv = read_tsv(args.sv_evidence)
     nmpa = read_tsv(args.nmpa)
@@ -186,12 +243,23 @@ def main():
 
     # --- SNV/indel evidence ---
     n_snv = n_matched = 0
-    if snv.empty:
+    if snv_state == "missing":
         biomarkers.append({"class": "SNV/indel", "biomarker": "not_run",
                            "amp_tier": "", "detail": "no SNV evidence table",
                            "evidence": "", "therapies_civic": "",
                            "clinvar_sig": "", "caveat": "",
                            "civic_diseases": "", "evidence_types": ""})
+    elif snv.empty:
+        # Present header-only table = zero PASS protein-altering calls, NOT
+        # a missing/not_run input.  Keep an explicit zero-call row.
+        biomarkers.append({
+            "class": "SNV/indel",
+            "biomarker": "zero calls (0 tiered, 0 CIViC-matched)",
+            "amp_tier": "", "detail": "0 SNV/indel calls in evidence table",
+            "evidence": "", "therapies_civic": "", "clinvar_sig": "",
+            "caveat": ("putative somatic (tumor-only)" if args.cohort_mode == "tumor_only"
+                       else "somatic (matched-normal filtered)"),
+            "civic_diseases": "", "evidence_types": ""})
     else:
         for _, r in snv.iterrows():
             n_snv += 1
@@ -206,8 +274,13 @@ def main():
         # before the L206 allele-key lookup could attach the NMPA row.)
         allele_mask = pd.Series(
             list(zip(snv["gene"], snv["hgvsp"])), index=snv.index).isin(ALLELE_NMPA_KEYS)
+        if "oncokb_level" in snv.columns:
+            oncokb_mask = snv["oncokb_level"].astype(str).str.strip().ne("")
+        else:
+            oncokb_mask = pd.Series(False, index=snv.index)
         keep = snv[snv["amp_tier"].isin(["I", "II", "IV"])
-                   | snv["civic_variant_id"].astype(bool) | allele_mask]
+                   | snv["civic_variant_id"].astype(bool) | allele_mask
+                   | oncokb_mask]
         for _, r in keep.iterrows():
             detail = (f"VAF={r['tumor_vaf']} DP={r['tumor_dp']} "
                       f"gnomAD_AF={r['gnomad_af']} cons={r['consequence']}")
@@ -233,6 +306,13 @@ def main():
                 "civic_diseases": r.get("civic_diseases", ""),
                 "evidence_types": r.get("civic_evidence_types", ""),
                 "nmpa_key": allele_key,
+                "oncokb_level": r.get("oncokb_level", ""),
+                "oncokb_treatment": r.get("oncokb_treatment", ""),
+                "oncokb_mutation_effect": r.get("oncokb_mutation_effect", ""),
+                "oncokb_oncogenic": r.get("oncokb_oncogenic", ""),
+                "oncokb_fda_level": r.get("oncokb_fda_level", ""),
+                "oncokb_tumor_type": r.get("oncokb_tumor_type", ""),
+                "oncokb_data_version": r.get("oncokb_data_version", ""),
             })
             emit_therapies(therapies, biomarkers[-1]["biomarker"],
                            r["civic_therapies"], nmpa, allele_key,
@@ -284,7 +364,7 @@ def main():
                            nmpa_key, args.kb_tag, "CNV")
 
     # --- Fusion candidates: resolved = Tier II + therapy mapping; ---
-    # unresolved single-breakpoint candidateSV = un-tiered screening signal.
+    # unresolved single-breakpoint / intragenic tumorSV = un-tiered screening.
     if sv.empty:
         biomarkers.append({"class": "SV/fusion", "biomarker": "no_panel_candidates",
                            "amp_tier": "", "detail": "no actionable fusion candidate",
@@ -293,7 +373,12 @@ def main():
                            "civic_diseases": "", "evidence_types": ""})
     else:
         for _, r in sv.iterrows():
-            resolved = bool(r.get("gene_5_call")) and bool(r.get("gene_3_call"))
+            g5 = str(r.get("gene_5_call", "") or "")
+            g3 = str(r.get("gene_3_call", "") or "")
+            # Two distinct genes are required for a resolved fusion; an
+            # intragenic BND (gene_5_call == gene_3_call) is never a
+            # two-gene fusion and must not acquire Tier II/therapy rows.
+            resolved = bool(g5) and bool(g3) and g5.upper() != g3.upper()
             if resolved:
                 # audit M3/M5: fold NTRK1/2/3 onto the curated NTRK row; tier
                 # II only when an approved (non-context) therapy row matched.
@@ -319,14 +404,24 @@ def main():
                                    nmpa, k, args.kb_tag, "SV/fusion")
             else:
                 ghit = r.get("gene_5_call") or r.get("gene_3_call")
+                intragenic = bool(g5) and bool(g3) and g5.upper() == g3.upper()
+                scoring = str(r.get("scoring", "") or "")
+                unfused_ev = (
+                    "tumorSV coordinate screen (unscored)"
+                    if ("tumorSV" in scoring or args.cohort_mode == "tumor_only")
+                    else f"{scoring or 'somaticSV'} coordinate screen")
                 biomarkers.append({
                     "class": "SV/fusion screening",
                     "biomarker": f"{r['fusion_candidate']} (screening signal)",
                     "amp_tier": "",
                     "detail": (f"{r['breakpoint1']} / {r['breakpoint2']} "
-                               f"[{r['scoring']}] — un-resolved single breakpoint "
-                               f"in {ghit}; NOT evidence of an actionable fusion"),
-                    "evidence": "candidateSV coordinate screen",
+                               f"[{r['scoring']}] — "
+                               + ("intragenic rearrangement in "
+                                  f"{ghit}; NOT a two-gene fusion"
+                                  if intragenic else
+                                  f"un-resolved single breakpoint in {ghit}; "
+                                  "NOT evidence of an actionable fusion")),
+                    "evidence": unfused_ev,
                     "therapies_civic": "", "clinvar_sig": "",
                     "caveat": "no therapy mapping; confirm partner by RNA/long-read",
                     "civic_diseases": "", "evidence_types": "",
@@ -334,15 +429,22 @@ def main():
 
     # --- TMB: dual-threshold (FDA >=13 label since 2026-10-16; >=10 legacy),
     # with germline-contamination quantification from the SNV evidence table.
-    germline_flagged = germline_af = ""
-    if not snv.empty:
-        flag = snv["clinvar_sig"].str.contains(
-            "Pathogenic", case=False, na=False)
-        germline_flagged = int(flag.sum())
+    n_path = n_likely = n_conflict = germline_af = 0
+    if snv_state == "ok" and not snv.empty:
+        sig_classes = snv["clinvar_sig"].map(classify_clinvar_sig)
+        n_path = int((sig_classes == "pathogenic").sum())
+        n_likely = int((sig_classes == "likely_pathogenic").sum())
+        n_conflict = int((sig_classes == "conflicting").sum())
         af = pd.to_numeric(snv["gnomad_af"], errors="coerce")
         germline_af = int((af > 0.001).sum())
-    tmb = read_tsv(args.tmb)
-    if tmb.empty:
+    tmb, tmb_state = read_tsv_state(args.tmb)
+    if tmb_state == "error":
+        raise SystemExit(f"[clinical_interpret] TMB table is unreadable: {args.tmb}")
+    if tmb_state == "ok" and tmb.empty:
+        raise SystemExit(
+            f"[clinical_interpret] TMB table {args.tmb} has a header but no "
+            "sample row; expected a zero-call row from tmb_from_maf.py --samples")
+    if tmb_state == "missing":
         biomarkers.append({"class": "TMB", "biomarker": "not_run", "amp_tier": "",
                            "detail": "TMB table missing", "evidence": "",
                            "therapies_civic": "", "clinvar_sig": "", "caveat": "",
@@ -359,12 +461,18 @@ def main():
                                "civic_diseases": "", "evidence_types": ""})
         else:
             germline_note = ""
-            if germline_flagged != "":
-                gmode = ("tumor-only, no PoN" if args.cohort_mode == "tumor_only"
-                         else "matched-normal cohort")
-                germline_note = (f"; germline screen: {germline_flagged} ClinVar-"
-                                 f"flagged + {germline_af} gnomAD_AF>0.001 of "
-                                 f"{n_snv} coding rows ({gmode})")
+            if snv_state == "ok":
+                if args.cohort_mode == "tumor_only":
+                    gmode = (f"tumor-only, PoN {args.pon}" if args.pon
+                             else "tumor-only, PoN not specified")
+                else:
+                    gmode = (f"matched-normal cohort, PoN {args.pon}" if args.pon
+                             else "matched-normal cohort, PoN not specified")
+                germline_note = (
+                    f"; germline screen: {n_path} pathogenic + {n_likely} likely "
+                    f"pathogenic + {n_conflict} conflicting (excluded) ClinVar "
+                    f"significance + {germline_af} gnomAD_AF>0.001 of {n_snv} "
+                    f"coding rows ({gmode})")
             if val >= TMB_HIGH_FDA:
                 tier, bio = "I", f"TMB-H (FDA >=13: {val} mut/Mb coding)"
                 nmpa_key = "TMB-H (FDA >=13 mut/Mb)"
@@ -399,7 +507,7 @@ def main():
     # the raw summary only when the cohort table is unavailable.
     msi = read_tsv(args.msi)
     st_wgs, st_wes = msi_status_from_cohort(args.msi_cohort, args.patient)
-    if msi.empty and not st_wgs:
+    if msi.empty and not st_wgs and not st_wes:
         biomarkers.append({"class": "MSI", "biomarker": "not_run", "amp_tier": "",
                            "detail": "MSI requires paired normal (tumor-only cohort)",
                            "evidence": "", "therapies_civic": "", "clinvar_sig": "",
@@ -415,9 +523,14 @@ def main():
                    if not msi.empty else "raw summary unavailable")
         else:
             # cohort table missing that sample: fall back to a raw pct parse
+            # using the assay-specific cutoff (WGS 3.5%, WES/panel 15%), never
+            # the WGS threshold for a WES/panel cohort.
+            cutoff = 15.0 if args.msi_mode == "wes" else 3.5
+            mode_lbl = "WES" if args.msi_mode == "wes" else "WGS"
             pct = _num(msi.iloc[0].get("%", "")) if not msi.empty else float("nan")
-            is_msih = pct == pct and pct >= 3.5
-            status = f"{pct:.2f}% unstable (raw; cohort table row absent)"
+            is_msih = pct == pct and pct >= cutoff
+            status = (f"{pct:.2f}% unstable (raw {mode_lbl} cutoff {cutoff:g}%; "
+                      f"cohort table row absent)")
             src = "deliver/<pair>.msi.tsv (raw MSIsensor-pro)"
             raw = ""
         biomarkers.append({

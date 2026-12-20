@@ -51,7 +51,6 @@ name = "hla_type_rna"
 description = "arcasHLA HLA typing from bulk RNA (extract + genotype)"
 input = [
     "rna/star/{sample}/{sample}.Aligned.sortedByCoord.out.bam",
-    "{config.venus_tools}/hla_consistency.py",
 ]
 output = [
     "hla_rna/{sample}/{sample}.genotype.json",
@@ -87,15 +86,14 @@ arcasHLA genotype \
 # nothing downstream consumes it, so there is no paired/tumor-only
 # complementary twin. expand_inputs over config.pairs_list makes scheduling
 # self-gating: a pair without hla_rna output (run_hla_rna off, or RNA sample
-# absent) simply has no producible input pair and is skipped — hla_parse.py's
-# tumor-only caveat ("HLA-LOH and purity may distort calls") applies to the
-# DNA side of every row; hla_consistency.py's detail column carries the
+# absent) simply has no producible input pair and is skipped. The DNA allele
+# table's provenance mode is set by hla_type_dna from the cohort mode
+# (paired vs tumor_only); hla_consistency.py's detail column carries the
 # one-sided-absence disclosure.
 [[rules]]
 name = "hla_dna_rna_qc"
 description = "Per-gene SpecHLA(DNA) vs arcasHLA(RNA) typing consistency table"
 input = [
-    "hla/{experiment}/hla.result.txt",
     "hla/{experiment}.alleles.tsv",
     "hla_rna/{pair_id}-TR/{pair_id}-TR.genotype.json",
     "{config.venus_tools}/hla_consistency.py",
@@ -111,9 +109,9 @@ when = "config.run_neoantigen == 'true' && config.run_hla_rna == 'true'"
 shell = """
 mkdir -p hla_qc logs && \
 python {config.venus_tools}/hla_consistency.py \
-    --dna-tsv {input[1]} \
+    --dna-tsv {input[0]} \
     --dna-sample {experiment} \
-    --rna-json {input[2]} \
+    --rna-json {input[1]} \
     --rna-sample {pair_id}-TR \
     --patient {pair_id} \
     --out {output[0]} \

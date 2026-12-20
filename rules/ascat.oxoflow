@@ -90,6 +90,7 @@ Rscript {input[2]} \
 [[rules]]
 name = "ascat_cohort"
 description = "Concatenate per-pair ASCAT purity/ploidy into cohort table"
+input = ["{config.venus_tools}/collect_ascat.py"]
 expand_inputs = [
     { pattern = "ascat/{pair_id}/purity_ploidy.tsv", variables = { pair_id = "config.pairs_list" } },
 ]
@@ -101,9 +102,10 @@ memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
 when = "config.run_ascat == 'true' && config.tumor_only != 'true' && len(config.pairs_list) > 0"
 shell = """
+set -- {input}; shift; \
 mkdir -p ascat logs && \
 python {config.venus_tools}/collect_ascat.py \
-    --inputs {input} \
+    --inputs "$@" \
     --output {output[0]} \
     2> logs/ascat_cohort.log
 """

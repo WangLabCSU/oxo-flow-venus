@@ -94,7 +94,16 @@ def load_panel(path):
 
 def panel_match(panel, g1, g2):
     """clinical_sv semantics: unordered exact pair match, or single-gene match
-    against a wildcard ('*') side only. Returns (hit, label)."""
+    against a wildcard ('*') side only. Returns (hit, label).
+
+    A junction whose two breakpoints fall in the SAME gene is intragenic
+    (rearrangement within one gene), never a two-gene fusion; reject it before
+    wildcard matching so an NTRK1--NTRK1 junction cannot hit an ``NTRK1 *``
+    rule."""
+    g1 = (g1 or "").upper()
+    g2 = (g2 or "").upper()
+    if g1 and g1 == g2:
+        return False, ""
     for p in panel:
         a = (p.get("gene_5") or "").upper()
         b = (p.get("gene_3") or "").upper()
@@ -171,6 +180,8 @@ def screen(junction_path, gtf_path, panel_path, sample,
             continue
         gene_a = gene_at(spans, d_chr, d_pos - 1) or gene_at(spans, d_chr, d_pos)
         gene_b = gene_at(spans, a_chr, a_pos - 1) or gene_at(spans, a_chr, a_pos)
+        if gene_a and gene_b and gene_a.upper() == gene_b.upper():
+            continue  # intragenic rearrangement, not a gene-pair fusion
         hit, label = panel_match(panel, gene_a.upper(), gene_b.upper())
         if hit:
             # panel hits are ALWAYS kept (min_split governs non-panel

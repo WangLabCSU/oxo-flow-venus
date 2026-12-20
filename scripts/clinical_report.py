@@ -13,7 +13,6 @@ import csv
 import html
 import re
 import sys
-from datetime import datetime
 from pathlib import Path
 
 
@@ -32,6 +31,37 @@ def _median(values: list[float]) -> float:
     return v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2.0
 
 
+def _md_cell(value) -> str:
+    """Escape a value for a Markdown table cell: literal pipes become
+    backslash-pipe so a data field (ClinVar significance, therapy line,
+    method command) can never split a row into extra cells. Newlines are
+    flattened because a table row is one line."""
+    return str(value).replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
+def _split_md_row(line: str) -> list[str]:
+    """Split one Markdown table row on unescaped pipes only."""
+    inner = line.strip()
+    if inner.startswith("|"):
+        inner = inner[1:]
+    if inner.endswith("|") and not inner.endswith("\\|"):
+        inner = inner[:-1]
+    cells, cur, i = [], [], 0
+    while i < len(inner):
+        if inner[i] == "\\" and i + 1 < len(inner) and inner[i + 1] == "|":
+            cur.append("|")
+            i += 2
+        elif inner[i] == "|":
+            cells.append("".join(cur).strip())
+            cur = []
+            i += 1
+        else:
+            cur.append(inner[i])
+            i += 1
+    cells.append("".join(cur).strip())
+    return cells
+
+
 def tmb_markdown(path: str | None, max_rows: int = 20, title: str = "") -> str:
     """Compact TMB table: patient + key counts + TMB, from the patient-level
     cohort summary (tmb_ columns) or a raw tmb_from_maf table."""
@@ -47,6 +77,7 @@ def tmb_markdown(path: str | None, max_rows: int = 20, title: str = "") -> str:
             ("tmb_coding_non_silent", "coding non-silent"),
             ("tmb_snps", "SNPs"),
             ("tmb_indels", "indels"),
+            ("tmb_coding_mb", "coding Mb"),
             ("tmb_target_mb", "target Mb"),
             ("tmb_tmb_mut_per_mb", "TMB coding (mut/Mb)"),
             ("tmb_all_somatic_mut_per_mb", "TMB all somatic (mut/Mb)"),
@@ -60,7 +91,7 @@ def tmb_markdown(path: str | None, max_rows: int = 20, title: str = "") -> str:
     out.append("| " + " | ".join(l for _, l in show) + " |")
     out.append("|" + "---|" * len(show))
     for row in rows[:max_rows]:
-        out.append("| " + " | ".join(str(row.get(c, "")) for c, _ in show) + " |")
+        out.append("| " + " | ".join(_md_cell(row.get(c, "")) for c, _ in show) + " |")
     if len(rows) > max_rows:
         out.append(f"\n_… {len(rows) - max_rows} more rows in {path}_")
     return "\n".join(out) + "\n"
@@ -92,8 +123,9 @@ def interpretation_markdown(path: str | None) -> str:
     out = [
         "### Interpretation (rule-based, computed from this cohort)\n",
         "TMB is reported under two conventions: **coding non-silent** per Mb "
-        "(clinical WES/panel convention, comparable with the ≥10 mut/Mb "
-        "high-TMB cutoff) and **all somatic** per Mb (WGS literature "
+        "(clinical WES/panel convention; FDA label ≥13 mut/Mb since "
+        "2026-10-16, with 10–<13 legacy AMP/ASCO/CAP context) and **all "
+        "somatic** per Mb (WGS literature "
         "convention — every PASS somatic variant per callable Mb). Without a "
         "per-base callable mask the denominator over-estimates territory, so "
         "both values are conservative.\n",
@@ -127,8 +159,9 @@ def interpretation_markdown(path: str | None) -> str:
             "phenotype; confirm with an orthogonal MSI assay before clinical use."
         )
     else:
-        out.append("No sample exceeds 5× the cohort median TMB or the ≥10 mut/Mb "
-                   "clinical cutoff; indel fractions are within the normal range.")
+        out.append("No sample exceeds 5× the cohort median TMB or the ≥13 "
+                   "mut/Mb FDA label (10–<13 legacy context) thresholds; "
+                   "indel fractions are within the normal range.")
     return "\n".join(out) + "\n"
 
 
@@ -144,7 +177,7 @@ def tsv_markdown(path: str | None, max_rows: int = 20, title: str = "",
     out.append("| " + " | ".join(cols) + " |")
     out.append("|" + "---|" * len(cols))
     for row in rows[:max_rows]:
-        out.append("| " + " | ".join(str(row.get(c, "")) for c in cols) + " |")
+        out.append("| " + " | ".join(_md_cell(row.get(c, "")) for c in cols) + " |")
     if len(rows) > max_rows:
         out.append(f"\n_… {len(rows) - max_rows} more rows in {path}_")
     return "\n".join(out) + "\n"
@@ -173,8 +206,9 @@ def md_to_html(md: str) -> str:
         esc = html.escape(line)
         if line.startswith("|"):
             # audit m8: cells reach _inline unescaped otherwise (raw TSV text
-            # with < / & would corrupt the HTML report)
-            cells = [html.escape(c.strip()) for c in line.strip("|").split("|")]
+            # with < / & would corrupt the HTML report). Split on unescaped
+            # pipes so escaped data pipes (\|) stay inside their cell.
+            cells = [html.escape(c.strip()) for c in _split_md_row(line)]
             if all(set(c) <= {"-", ":", " "} for c in cells) and cells:
                 continue  # separator row
             if not in_table:
@@ -229,8 +263,9 @@ ASCAT_NOT_RUN = (
 # report.
 ASCAT_INTERP = (
     "Interpretation guidance: low-purity fits (<30%) have reduced "
-    "sensitivity for subclonal events, and a goodness-of-fit below ~0.80 "
-    "flags a less reliable purity/ploidy solution; arm-level recurrence "
+    "sensitivity for subclonal events, and a goodness-of-fit below ~80% "
+    "(ASCAT reports GOF on a 0–100 percentage scale; typical fits are "
+    "~90–99) flags a less reliable purity/ploidy solution; arm-level recurrence "
     "expectations are tumour-type-specific and should be read against the "
     "cohort notes. Segment tables (`ascat/<pair>/segments.tsv`) and "
     "per-sample plots accompany this report.\n"
@@ -344,7 +379,7 @@ CLINICAL_METHODS = (
     "CIViC evidence with a curated NMPA/CSCO context table (approval region "
     "and line stated per row). All tumor-only calls are putative-somatic: "
     "without a matched normal, rare germline variants absent from gnomAD "
-    "cannot be excluded, and SV calls are unscored candidateSV. Clinical use "
+    "cannot be excluded, and tumor-only SV calls (tumorSV) are unscored. Clinical use "
     "requires orthogonal confirmation.\n"
 )
 
@@ -406,7 +441,8 @@ def clinical_markdown(path: str, therapies_path: str = "",
         "**therapeutic (Predictive)** CIViC evidence/assertions; "
         "diagnostic/prognostic evidence is capped at Tier III.\n")
     cols = [c for c in ["pair_id", "class", "biomarker", "amp_tier", "detail",
-                        "evidence", "caveat"] if c in rows[0]]
+                        "evidence", "oncokb_level", "oncokb_treatment",
+                        "caveat"] if c in rows[0]]
     parts.append(tsv_markdown(path, title="Actionable biomarkers (all tiers)",
                               only=cols))
     tier12 = [r for r in rows if r.get("amp_tier") in ("I", "II")]
@@ -457,21 +493,37 @@ def main() -> int:
     ap.add_argument("--notes", help="cohort-specific interpretation notes (Markdown)")
     ap.add_argument("--output-md", required=True)
     ap.add_argument("--output-html")
+    ap.add_argument("--generated-at", default="",
+                    help="optional fixed timestamp string; omit for "
+                         "deterministic source-only report bytes")
     args = ap.parse_args()
 
     pairs = read_tsv(args.pairs)
-    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    if args.generated_at:
+        provenance = f"_Generated {args.generated_at} by the venus multi-omics pipeline (oxo-flow)._"
+    else:
+        provenance = "_Generated from pipeline outputs by the venus multi-omics pipeline (oxo-flow)._"
     parts: list[str] = [
         "# Venus cohort report",
-        f"_Generated {stamp} by the venus multi-omics pipeline (oxo-flow)._",
+        provenance,
         "",
         "## Cohort overview",
         "",
     ]
     if pairs:
-        parts.append(f"- Paired tumor/normal samples: **{len(pairs)}**")
-        parts.append(f"- Tumor IDs: {', '.join(r['experiment'] for r in pairs)}")
-        parts.append(f"- Normal IDs: {', '.join(r['control'] for r in pairs)}")
+        paired = [r for r in pairs if str(r.get("control", "")).strip()]
+        tumor_only = [r for r in pairs if not str(r.get("control", "")).strip()]
+        parts.append(
+            f"- Samples: **{len(pairs)}** total ({len(paired)} paired "
+            f"tumor/normal, {len(tumor_only)} tumor-only)")
+        if paired:
+            parts.append("- Paired tumor IDs: " +
+                         ", ".join(r.get("experiment", "") for r in paired))
+            parts.append("- Paired normal IDs: " +
+                         ", ".join(r.get("control", "") for r in paired))
+        if tumor_only:
+            parts.append("- Tumor-only IDs: " +
+                         ", ".join(r.get("experiment", "") for r in tumor_only))
     parts.append("")
 
     parts.append("## Tumor mutational burden (per Mb of callable territory)\n")

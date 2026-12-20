@@ -95,6 +95,9 @@ threads = 16
 memory = "64G"
 environment = { pixi = "envs/scrna/pixi.toml" }
 shell = """
+# fresh-dir guard: dnbc4tools reuses/aborts on a partial outdir; remove only
+# this sample's directory so parallel samples sharing scrna/count are safe
+rm -rf scrna/count/{sample} && \
 mkdir -p scrna/count logs/scrna_count && \
 {config.scrna_bin} rna run \
     -n {sample} \
@@ -119,6 +122,7 @@ when = "wildcard.assay == 'scrna'"
 input = [
     "scrna/count/{sample}/outs/analysis/cluster.csv",
     "scrna/count/{sample}/outs/analysis/marker.csv",
+    "{config.venus_tools}/scrna_qc_cluster.py",
 ]
 output = [
     "scrna/qc/{sample}.clusters.tsv",
@@ -160,6 +164,7 @@ input = [
     "scrna/count/{sample}/outs/raw_matrix/features.tsv.gz",
     "scrna/count/{sample}/outs/raw_matrix/barcodes.tsv.gz",
     "scrna/count/{sample}/outs/analysis/cluster.csv",
+    "{config.venus_tools}/scrna_qc_doublet.R",
 ]
 output = [
     "scrna/qc/{sample}.doublet_ambient.tsv",
@@ -190,6 +195,7 @@ Rscript {config.venus_tools}/scrna_qc_doublet.R \
 [[rules]]
 name = "scrna_integrate"
 description = "Aggregate per-sample cluster tables into cohort summary"
+input = ["{config.venus_tools}/scrna_integrate.py"]
 expand_inputs = [{ pattern = "scrna/qc/{sample}.clusters.tsv", variables = { sample = "config.samples_scRNA" } }]
 output = ["scrna/cohort_clusters.tsv"]
 # Keep: cohort single-cell summary consumed by the report module.
@@ -199,9 +205,10 @@ memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
 when = "len(config.samples_scRNA) > 0"
 shell = """
+set -- {input}; shift; \
 mkdir -p logs && \
 python {config.venus_tools}/scrna_integrate.py \
-    --clusters {input} \
+    --clusters "$@" \
     --output {output} \
     2> logs/scrna_integrate.log
 """
@@ -212,7 +219,7 @@ python {config.venus_tools}/scrna_integrate.py \
 [[rules]]
 name = "scrna_integrate_none"
 description = "Write header-only scRNA cohort summary (no scRNA samples)"
-input = []
+input = ["{config.venus_tools}/scrna_integrate.py"]
 output = ["scrna/cohort_clusters.tsv"]
 protected_output = ["scrna/cohort_clusters.tsv"]
 threads = 2

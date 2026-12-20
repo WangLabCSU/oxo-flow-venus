@@ -6,8 +6,8 @@ and reports candidates matching the curated actionable fusion pair table
 (resources/clinical/actionable_fusion_pairs.tsv). A `*` gene column means any
 partner matches (single-gene rule, e.g. FGFR2 promoter swaps).
 
-Tumor-only Manta output is candidateSV (unscored); every row is labeled
-accordingly. Output: report/clinical/{pair_id}.sv_evidence.tsv
+Tumor-only Manta output is tumorSV (unscored, with PR/SR support); every
+row is labeled accordingly. Output: report/clinical/{pair_id}.sv_evidence.tsv
 """
 import argparse
 import re
@@ -43,11 +43,11 @@ def gene_at(spans, chrom, pos):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--vcf", required=True, help="Manta candidateSV/somaticSV VCF")
+    ap.add_argument("--vcf", required=True, help="Manta tumorSV/somaticSV VCF")
     ap.add_argument("--gtf", required=True)
     ap.add_argument("--pairs", required=True, help="actionable_fusion_pairs.tsv")
     ap.add_argument("--tumor-only", action="store_true",
-                    help="label rows as unscored candidateSV")
+                    help="label rows as unscored tumorSV")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
 
@@ -84,6 +84,12 @@ def main():
         g2 = gene_at(spans, m.group(1), int(m.group(2)))
         if not g1 and not g2:
             continue
+        # An intragenic BND (both breakpoints in the same gene) is a
+        # structural rearrangement inside one gene, not a two-gene fusion.
+        # Without this guard a wildcard row such as NTRK1 * matches g1==g2
+        # and emits a false actionable NTRK1--NTRK1 fusion.
+        if g1 and g2 and g1.upper() == g2.upper():
+            continue
         key = tuple(sorted([f"{rec.chrom}:{rec.pos}", f"{m.group(1)}:{m.group(2)}"]))
         if key in seen_bnd:
             continue
@@ -110,7 +116,7 @@ def main():
                 "breakpoint2": f"{m.group(1)}:{m.group(2)}",
                 "sv_id": rec.id or "",
                 "filter": ";".join(rec.filter.keys()) if rec.filter else "",
-                "scoring": "candidateSV (unscored in tumor-only)" if args.tumor_only
+                "scoring": "tumorSV (unscored in tumor-only)" if args.tumor_only
                            else "somaticSV",
                 "disease_context": p["disease_context"],
                 "evidence_context": p["evidence_context"],

@@ -45,6 +45,7 @@
     "clinical_biomarkers_tumoronly",
     "clinical_cnv_genes",
     "clinical_cohort",
+    "clinical_cohort_none",
     "clinical_kb_prep",
     "clinical_oncokb",
     "clinical_oncokb_skip",
@@ -55,7 +56,9 @@
     "cnvkit_paired",
     "cnvkit_tumoronly",
     "cohort_tables",
+    "cohort_tables_none",
     "ecdna_cohort",
+    "ecdna_cohort_none",
     "fastp",
     "fastqc",
     "featurecounts",
@@ -89,13 +92,16 @@
     "neoantigen_report",
     "neoantigen_report_paired",
     "neoantigen_report_scrna",
+    "neoantigen_report_scrna_paired",
     "pvacfuse_run_paired",
     "pvacfuse_run_tumoronly",
     "pvacseq_run",
     "pvacseq_run_paired",
     "rna_fusion_cohort",
+    "rna_fusion_cohort_none",
     "rna_fusion_screen",
     "rna_qc_summary",
+    "rna_qc_summary_none",
     "sbs96_fit",
     "scrna_corroboration",
     "scrna_count",
@@ -124,7 +130,7 @@
     "wgs_verifybamid2_notrun"
   ],
   "excluded": [],
-  "rule_count": 90,
+  "rule_count": 96,
   "tools": [
     "fastp",
     "fastqc",
@@ -148,12 +154,12 @@
   ],
   "installation": {
     "engine": "oxo-flow >= 0.24 (README Requirements; the [engine] disk-pressure guard additionally needs engine commit a456c796+ — oxo-flow PR #845)",
-    "toolchain": "pixi — pinned per-rule environments in envs/*/pixi.toml (pixi.lock present for all modules except arcas); resolved into .oxo-flow/pixi/ at run time",
+    "toolchain": "pixi — pinned per-rule environments in envs/*/pixi.toml with a tracked pixi.lock for every module (20/20); materialized at envs/<module>/.pixi/envs/default at run time",
     "requirements": [
       "Linux x86-64",
       "Reference data (exact keys in venus.oxoflow [config]): GRCh38 FASTA with UCSC-style chr-prefixed contigs (chr1..chrX, chrM) + BWA-MEM2 index, STAR index + GENCODE GTF, GATK resource bundle (dbsnp/mills/gnomad/PoN), vep-rs binary + JSON cache, single-cell reference for dnbc4tools, CNVkit normal reference for tumor-only CNV",
-      "pixi on PATH (workflow environments resolve per rule into .oxo-flow/pixi/)",
-      "cohort inputs: raw/{sample}_R1.fastq.gz / _R2.fastq.gz in the run workdir; cohort declared in config/pairs.tsv (paired and tumor-only pairs may mix, gated per pair) and config/groups.tsv (assay column drives the wgs/rnaseq/scrna per-sample gating)"
+      "pixi on PATH (workflow environments materialize per module at envs/<module>/.pixi/envs/default)",
+      "cohort inputs: raw/{sample}_R1.fastq.gz / _R2.fastq.gz in the run workdir; cohort declared in config/pairs.tsv (homogeneous cohort: all pairs paired or all tumor-only; mixed cohorts are unsupported and fail aggregation) and config/groups.tsv (assay column drives the wgs/rnaseq/scrna per-sample gating)"
     ]
   },
   "repo_url": "https://github.com/WangLabCSU/oxo-flow-venus",

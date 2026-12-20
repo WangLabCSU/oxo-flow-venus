@@ -25,6 +25,7 @@ input = [
     "report/clinical_cohort.tsv",
     "report/clinical_therapies_cohort.tsv",
     "report/neoantigen_cohort.tsv",
+    "{config.venus_tools}/methods_from_rule_runs.py",
 ]
 output = ["report/methods_section.md"]
 # Keep: report module outputs are the clinical deliverables.
@@ -44,15 +45,21 @@ python {config.venus_tools}/methods_from_rule_runs.py \
 
 # Per-pair TMB (mutations/Mb) from the delivery MAF (one-row TSV per pair).
 # Dual convention: tmb_mut_per_mb = coding non-silent / coding Mb (clinical
-# convention, comparable with the >=10 mut/Mb cutoff for BOTH WGS and WES —
-# --coding-mb defaults to ~34 Mb CCDS, shrunk to the BED total for WES);
+# convention, FDA >=13 label / legacy >=10 context, on coding territory);
 # all_somatic_mut_per_mb = ALL PASS somatic variants / target Mb (WGS
-# literature convention; tmb_target_args passes --target-bed <bed> for WES,
-# which computes the honest denominator from merged intervals).
+# literature convention). --gtf derives coding Mb from the union of GTF CDS
+# intervals intersected with --target-bed for WES/panel (never the whole
+# capture); tmb_target_args passes --target-bed <bed> for WES, which computes
+# the target and coding∩capture denominators from merged intervals. --samples
+# guarantees an explicit zero-call row for a header-only (zero-variant) MAF.
 [[rules]]
 name = "tmb_per_pair"
 description = "Compute TMB per pair from delivery MAF"
-input = ["deliver/{pair_id}.maf"]
+input = [
+    "deliver/{pair_id}.maf",
+    "{config.venus_tools}/tmb_from_maf.py",
+    "{config.gencode_gtf}",
+]
 output = ["report/tmb/{pair_id}.tmb.tsv"]
 # Keep: report module outputs are the clinical deliverables.
 protected_output = ["report/tmb/{pair_id}.tmb.tsv"]
@@ -63,6 +70,8 @@ shell = """
 mkdir -p report/tmb logs && \
 python {config.venus_tools}/tmb_from_maf.py \
     --mafs {input[0]} \
+    --gtf {input[2]} \
+    --samples '{experiment}' \
     --target-mb {config.target_mb} \
     {config.tmb_target_args} \
     --output {output[0]} \
@@ -77,6 +86,7 @@ python {config.venus_tools}/tmb_from_maf.py \
 [[rules]]
 name = "scrna_metrics_cohort"
 description = "Collect per-sample single-cell metrics into cohort table"
+input = ["{config.venus_tools}/scrna_metrics.py"]
 expand_inputs = [
     { pattern = "scrna/count/{sample}/outs/metrics_summary.xls", variables = { sample = "config.samples_scRNA" } },
     { pattern = "scrna/qc/{sample}.doublet_ambient.tsv", variables = { sample = "config.samples_scRNA" } },
@@ -89,9 +99,10 @@ memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
 when = "len(config.samples_scRNA) > 0"
 shell = """
+set -- {input}; shift; \
 mkdir -p report logs && \
 python {config.venus_tools}/scrna_metrics.py \
-    --inputs {input} \
+    --inputs "$@" \
     --output {output[0]} \
     2> logs/scrna_metrics.log
 """
@@ -102,7 +113,7 @@ python {config.venus_tools}/scrna_metrics.py \
 [[rules]]
 name = "scrna_metrics_cohort_none"
 description = "Write header-only scRNA metrics cohort table (no scRNA samples)"
-input = []
+input = ["{config.venus_tools}/scrna_metrics.py"]
 output = ["report/scrna_metrics.tsv"]
 protected_output = ["report/scrna_metrics.tsv"]
 threads = 2
@@ -128,6 +139,7 @@ python {config.venus_tools}/scrna_metrics.py \
 [[rules]]
 name = "msi_cohort"
 description = "Collect MSI summaries with BH-corrected unstable counts"
+input = ["{config.venus_tools}/collect_msi.py"]
 expand_inputs = [
     { pattern = "deliver/{pair_id}.msi.tsv", variables = { pair_id = "config.pairs_list" } },
     { pattern = "msi/{pair_id}_all", variables = { pair_id = "config.pairs_list" } },
@@ -148,9 +160,10 @@ environment = { pixi = "envs/report/pixi.toml" }
 # "Tumor-only cohorts".
 when = "config.tumor_only != 'true' && len(config.pairs_list) > 0"
 shell = """
+set -- {input}; shift; \
 mkdir -p report logs && \
 python {config.venus_tools}/collect_msi.py \
-    --inputs {input} \
+    --inputs "$@" \
     --output {output[0]} \
     2> logs/msi_cohort.log
 """
@@ -192,6 +205,7 @@ printf '[msi_cohort_tumoronly] tumor-only or zero-pair cohort: header-only table
 [[rules]]
 name = "ecdna_cohort"
 description = "Collect per-pair ecDNA counts and oncogene hits into cohort tables"
+input = ["{config.venus_tools}/collect_ecdna.py"]
 expand_inputs = [
     { pattern = "ecdna/{pair_id}/{pair_id}_ecDNA_counts.tsv", variables = { pair_id = "config.pairs_list" } },
     { pattern = "ecdna/{pair_id}/{pair_id}_result_table.tsv", variables = { pair_id = "config.pairs_list" } },
@@ -214,9 +228,10 @@ memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
 when = "len(config.pairs_list) > 0"
 shell = """
+set -- {input}; shift; \
 mkdir -p report logs && \
 python {config.venus_tools}/collect_ecdna.py \
-    --inputs {input} \
+    --inputs "$@" \
     --counts-output {output[0]} \
     --genes-output {output[1]} \
     2> logs/ecdna_cohort.log
@@ -228,7 +243,7 @@ python {config.venus_tools}/collect_ecdna.py \
 [[rules]]
 name = "ecdna_cohort_none"
 description = "Write header-only ecdna cohort tables (zero-pair cohort)"
-input = []
+input = ["{config.venus_tools}/collect_ecdna.py"]
 output = [
     "report/cohort_ecdna.tsv",
     "report/ecdna_genes.tsv",
@@ -262,6 +277,7 @@ python {config.venus_tools}/collect_ecdna.py \
 name = "cohort_tables"
 description = "Outer-join per-module tables into patient-level cohort summary"
 input = [
+    "{config.venus_tools}/cohort_tables.py",
     "rna/qc/rna_qc_summary.tsv",
     "qc/alignqc/wgs_alignqc_summary.tsv",
     "report/scrna_metrics.tsv",
@@ -280,9 +296,10 @@ memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
 when = "len(config.pairs_list) > 0"
 shell = """
+set -- {input}; shift; \
 mkdir -p report logs && \
 python {config.venus_tools}/cohort_tables.py \
-    --inputs {input} \
+    --inputs "$@" \
     --output {output[0]} \
     2> logs/cohort_tables.log
 """
@@ -292,7 +309,7 @@ python {config.venus_tools}/cohort_tables.py \
 [[rules]]
 name = "cohort_tables_none"
 description = "Write header-only cohort summary (zero-pair cohort)"
-input = []
+input = ["{config.venus_tools}/cohort_tables.py"]
 output = ["report/cohort_summary.tsv"]
 protected_output = ["report/cohort_summary.tsv"]
 threads = 2
@@ -315,6 +332,7 @@ python {config.venus_tools}/cohort_tables.py \
 [[rules]]
 name = "neoantigen_cohort"
 description = "Collect per-sample neoantigen burden metrics into a cohort table"
+input = ["{config.venus_tools}/collect_neoantigen.py"]
 expand_inputs = [
     { pattern = "neoantigen/{pair_id}.summary.tsv", variables = { pair_id = "config.pairs_list" } },
 ]
@@ -326,9 +344,10 @@ memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
 when = "config.run_neoantigen == 'true' && len(config.pairs_list) > 0"
 shell = """
+set -- {input}; shift; \
 mkdir -p report logs && \
 python {config.venus_tools}/collect_neoantigen.py \
-    --inputs {input} \
+    --inputs "$@" \
     --output {output[0]} \
     2> logs/neoantigen_cohort.log
 """
@@ -339,7 +358,7 @@ python {config.venus_tools}/collect_neoantigen.py \
 [[rules]]
 name = "neoantigen_cohort_none"
 description = "Write header-only neoantigen cohort table (neoantigen module disabled)"
-input = []
+input = ["{config.venus_tools}/collect_neoantigen.py"]
 output = ["report/neoantigen_cohort.tsv"]
 protected_output = ["report/neoantigen_cohort.tsv"]
 threads = 2
@@ -364,6 +383,7 @@ python {config.venus_tools}/collect_neoantigen.py \
 [[rules]]
 name = "hla_loh_cohort"
 description = "Collect per-pair HLA-LOH calls into a patient-level cohort table"
+input = ["{config.venus_tools}/collect_hla_loh.py"]
 expand_inputs = [
     { pattern = "hla_loh/{pair_id}.loh.tsv", variables = { pair_id = "config.pairs_list" } },
 ]
@@ -375,9 +395,10 @@ memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
 when = "config.run_neoantigen == 'true' && config.run_ascat == 'true' && config.run_hla_loh == 'true' && config.tumor_only != 'true' && len(config.pairs_list) > 0"
 shell = """
+set -- {input}; shift; \
 mkdir -p report logs && \
 python {config.venus_tools}/collect_hla_loh.py \
-    --inputs {input} \
+    --inputs "$@" \
     --output {output[0]} \
     2> logs/hla_loh_cohort.log
 """
@@ -459,6 +480,8 @@ input = [
     "report/clinical_cohort.tsv",
     "report/clinical_therapies_cohort.tsv",
     "report/neoantigen_cohort.tsv",
+    "{config.venus_tools}/clinical_report.py",
+    "config/pairs.tsv",
 ]
 output = [
     "report/venus_clinical_report.md",

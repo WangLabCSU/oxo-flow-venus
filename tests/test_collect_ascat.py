@@ -2,9 +2,9 @@
 """Offline tests for collect_ascat (issue #33 N9).
 
 Covers header-once concatenation across per-pair purity/ploidy tables,
-input-order preservation, empty-input warning/skip, header-mismatch warning
-(current behaviour: still appends the mismatched rows), trailing newline,
-all-empty inputs returning exit 1, and the stderr summary line.
+input-order preservation, empty-input warning/skip, column-order realignment
+and hard failure on a differing column set, trailing newline, all-empty
+inputs returning exit 1, and the stderr summary line.
 
 Run: python3 tests/test_collect_ascat.py   (stdlib only)
 """
@@ -66,7 +66,7 @@ class CollectAscat(unittest.TestCase):
                                  "Pt01\tPt01-TD\t0.62\t2.1\t0.04\n")
             self.assertIn("1 pairs -> ", proc.stderr)
 
-    def test_header_mismatch_warns_but_rows_still_appended(self):
+    def test_header_column_order_is_realigned(self):
         with tempfile.TemporaryDirectory() as td:
             other = ("pair\tsample\tploidy\tpurity\taberr\n"
                      "Pt02\tPt02-TD\t3.0\t0.48\t0.07\n")
@@ -74,14 +74,25 @@ class CollectAscat(unittest.TestCase):
             p2 = write(td, "Pt02.tsv", other)
             proc, out = run([p1, p2], td)
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertIn("WARNING header mismatch in " + p2, proc.stderr)
+            self.assertIn("realigning column order in " + p2, proc.stderr)
             with open(out) as fh:
                 lines = fh.read().splitlines()
             self.assertEqual(lines[0], HDR.rstrip("\n"))
-            # current behaviour: mismatched row is appended verbatim
+            # values follow the first header's column order, never raw position
             self.assertEqual(lines[2],
-                             "Pt02\tPt02-TD\t3.0\t0.48\t0.07")
+                             "Pt02\tPt02-TD\t0.48\t3.0\t0.07")
             self.assertIn("2 pairs -> ", proc.stderr)
+
+    def test_header_column_set_mismatch_fails_loud(self):
+        with tempfile.TemporaryDirectory() as td:
+            other = ("pair\tsample\tpurity\tploidy\n"
+                     "Pt02\tPt02-TD\t0.48\t3.0\n")
+            p1 = write(td, "Pt01.tsv", PT01)
+            p2 = write(td, "Pt02.tsv", other)
+            proc, out = run([p1, p2], td)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("ERROR header mismatch in " + p2, proc.stderr)
+            self.assertFalse(os.path.exists(out))
 
     def test_header_only_input_produces_header_only_output(self):
         with tempfile.TemporaryDirectory() as td:
