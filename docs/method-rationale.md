@@ -135,8 +135,9 @@ content.
 ## 7. Structural variants — Manta (paired + tumor-only)
 
 **What.** Deletion, duplication, inversion and insertion calling from paired
-tumor/normal BAMs (`manta_paired`) and germline SV calling for normal tissue
-(`manta_tumoronly`), with scoring of somatic candidates.
+tumor/normal BAMs (`manta_paired`, scored `somaticSV`) and tumor-only calling
+from the tumor BAM (`manta_tumoronly`, Manta `--tumorBam` mode -> unscored
+`tumorSV` carrying PR/SR support counts; candidateSV has no sample support).
 
 **Why.** Manta's local assembly + split-read pairing model is the most widely
 validated WGS SV caller in clinical pipelines, with deterministic runtime and
@@ -194,21 +195,27 @@ WES/panel assays (msisensor-pro convention).
 heavy regions are noisier. Clinical MSI-H calls require orthogonal
 confirmation (MMR immunohistochemistry or MLH1 promoter methylation).
 
-## 10. Mutational signatures — SigProfiler SBS96 fitting
+## 10. Mutational signatures — in-house COSMIC SBS96 NNLS fitting
 
-**What.** SBS96 mutational-matrix extraction from delivered SNVs and fitting
-against reference COSMIC signature profiles.
+**What.** SBS96 mutational-matrix extraction from delivered SNVs and
+non-negative least-squares (NNLS) fitting against the COSMIC v3.1 GRCh38
+SBS96 reference signature profiles (`scripts/sbs96_fit.py`). This is an
+in-house, trimmed implementation — **not** the SigProfiler tool suite.
 
 **Why.** The SBS96 (Alexandrov-96) representation is the COSMIC standard;
-fitting exposes APOBEC activity, aging signatures and therapy-related
-signatures that contextualize TMB and MSI findings.
+NNLS exposures expose APOBEC activity, aging signatures and therapy-related
+signatures that contextualize TMB and MSI findings using the published
+COSMIC v3.1 profiles.
 
-**Evidence.** Bergstrom et al. 2019, *Nature* 575:765; Alexandrov et al.
-2013, *Nature* 500:415 (SBS96 scheme).
+**Evidence.** COSMIC v3.1 SBS signatures — Alexandrov et al. 2020,
+*Nature* 578:94; SBS96 scheme and attribution — Alexandrov et al. 2013,
+*Nature* 500:415; NNLS — Lawson & Hanson 1974.
 
 **Limitations.** Reliable fitting needs sufficiently many mutations; samples
 with low TMB produce unstable signature attributions and are flagged rather
-than over-interpreted.
+than over-interpreted. NNLS does not perform SigProfiler's opportunity-
+normalized refitting or signature-activity selection, so exposures are
+descriptive context rather than a clinical assay.
 
 ## 11. Bulk RNA-seq — 2-pass STAR + featureCounts
 
@@ -283,8 +290,9 @@ provenance and the verified download/verification script: docs/refdata.md
 corruption incident is documented in both).
 
 **Limitations.** Purity resolution is ~5% and low-purity fits (<30%) have
-reduced sensitivity for subclonal events; goodness-of-fit below ~0.80 flags a
-less reliable solution; the grid fit assumes near-diploid ancestry; sex
+reduced sensitivity for subclonal events; goodness-of-fit below ~80% on
+ASCAT's raw 0–100 percentage scale (typical fits ~90–99) flags a less
+reliable solution; the grid fit assumes near-diploid ancestry; sex
 chromosomes excluded here by design; homozygous-loss regions carry no
 allele signal and are bounded by flanking segments.
 
@@ -381,8 +389,9 @@ and one cohort page. Tool choices were verified against actual packages
   Arriba TSV schema pVACfuse consumes (5'/3' transcript models, junction
   sequences fetched from the reference FASTA, PR/SR support). Paired cohorts
   feed the PASS-scored `deliver/{pair_id}.sv.vcf.gz`; tumor-only cohorts
-  feed the candidateSV file (explicitly UNSCORED Manta calls) and the output
-  filename says so (`fuse.candidate.filtered.tsv`). pVACfuse ships in the
+  feed the unscored `tumorSV` file (delivered as `.sv.tumoronly.vcf.gz`,
+  carrying PR/SR support) and the output filename says so
+  (`fuse.candidate.filtered.tsv`). pVACfuse ships in the
   same pvactools env as pVACseq — no new env.
 - **TCR repertoire (TRUST4).** TRUST4 (bioconda `trust4`, MIT) assembles
   TCRβ clonotypes from the bulk-RNA BAM. Opt-in (`run_tcr`): most venus
@@ -441,11 +450,13 @@ al. 2025, *Genome Medicine* — MixMHCpred 3.0.
   statuses from `report/msi_cohort.tsv` — `msi_status_wgs` at the 3.5%
   BH-corrected unstable-site cutoff (Niu et al. 2014) and
   `msi_status_wes` at the 15% WES/panel convention, shown side by side
-  and never collapsed. Because the two sides live in opposite cohort
-  modes (MSI is paired-only, the neoantigen module is tumor-only-gated),
-  every joined cell is either a value or the explicit sentinel
-  `not_available` — in a tumor-only cohort all MSI cells are honestly
-  not-available (header-only companion table), and the markdown page
+  and never collapsed. MSI is paired-only while the neoantigen module has
+  paired and tumor-only twins (`pvacseq_run`/`pvacseq_run_paired`,
+  `neoantigen_report`/`neoantigen_report_paired`, and the
+  `*_scrna`/`*_scrna_paired` combinations). Every joined cell is either a
+  value or the explicit sentinel `not_available` — in a tumor-only cohort
+  all MSI cells are honestly not-available (header-only companion table),
+  while a paired cohort can populate both sides; the markdown page
   states which side carries data instead of implying a join that never
   happened. A frameshift count is a lower bound: it covers only
   candidates that passed pVACseq binding prediction.
@@ -456,10 +467,11 @@ arcasHLA, SpecHLA tools) or explicitly disclosed as operator-side
 MSI-H → frameshift-indel neoantigen expectation explicit instead of
 requiring a manual cross-table read.
 
-**Limitations.** The neoantigen module is tumor-only-gated (P0 scope), so
-the frameshift x MSI join has both sides populated only if a future
-paired-cohort extension lifts that gate; until then one side of every row
-is `not_available` by construction.
+**Limitations.** MSI remains paired-only (MSIsensor-pro requires a matched
+normal), so the frameshift x MSI join has the MSI side `not_available` by
+construction in a tumor-only cohort; a paired cohort with the opt-in
+neoantigen module can populate both sides. Neoantigen allele calls and
+burden remain research-grade and require orthogonal confirmation.
 
 ---
 

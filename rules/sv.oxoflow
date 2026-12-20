@@ -16,9 +16,14 @@ description = "Somatic structural-variant calling with Manta (paired and tumor-o
 # germline* samples. Passing the tumor via --bam puts both BAMs in
 # normalBamList (tumorBamList stays None) and Manta silently runs a germline
 # duo workflow — diploidSV/candidateSV are produced but somaticSV never is.
-# Tumor-only: Manta cannot score somatic SVs without a normal, so only the
-# unfiltered candidateSV set is delivered, named .sv.candidate.vcf.gz to make
-# its unscored status explicit. Paired runs deliver somaticSV filtered to PASS.
+# Tumor-only: Manta 1.6.0 is configured with --tumorBam (and NO --normalBam),
+# which triggers its documented tumor-only mode and writes tumorSV.vcf.gz: an
+# unscored subset of candidateSV carrying per-allele paired/split read support
+# (FORMAT PR/SR) and a subset of the tumor-normal filters. The old --bam mode
+# ran a germline single-sample workflow and delivered candidateSV, which has no
+# sample/FORMAT PR/SR columns; pVACfuse's --read-support 5 then dropped every
+# row. TumorSV is delivered as deliver/{pair_id}.sv.tumoronly.vcf.gz (unscored
+# tumor-only calls, never confused with paired PASS somaticSV).
 [[rules]]
 name = "manta_paired"
 description = "Manta somatic SV calling with matched normal"
@@ -63,35 +68,33 @@ manta/{pair_id}/runWorkflow.py -m local -j {threads} \
 
 [[rules]]
 name = "manta_tumoronly"
-description = "Manta candidate SV calling without matched normal (unscored)"
+description = "Manta tumor-only SV calling without matched normal (tumorSV support counts)"
 input = [
     "bqsr/{experiment}/{experiment}.bqsr.bam",
     "{config.genome_fa}",
     "{config.genome_fai}",
 ]
 output = [
-    "manta/{pair_id}/results/variants/candidateSV.vcf.gz",
-    "manta/{pair_id}/results/variants/candidateSV.vcf.gz.tbi",
+    "manta/{pair_id}/results/variants/tumorSV.vcf.gz",
+    "manta/{pair_id}/results/variants/tumorSV.vcf.gz.tbi",
 ]
-# Keep: candidateSV is the unfiltered superset (all events Manta saw, before
-# scoring). The delivered copy is a byte-identical cp, but keeping the
-# original costs nothing and preserves the provenance path.
+# Keep: tumorSV is the Manta-recommended tumor-only output: candidate SVs with
+# PR/SR read support and a precision-oriented filter subset.
 protected_output = [
-    "manta/{pair_id}/results/variants/candidateSV.vcf.gz",
-    "manta/{pair_id}/results/variants/candidateSV.vcf.gz.tbi",
+    "manta/{pair_id}/results/variants/tumorSV.vcf.gz",
+    "manta/{pair_id}/results/variants/tumorSV.vcf.gz.tbi",
 ]
 threads = 8
 memory = "32G"
 environment = { pixi = "envs/sv/pixi.toml" }
-# --bam (not --tumorBam) is correct here: with no matched normal there is no
-# somatic mode, so the single sample is declared as a plain germline sample
-# and only candidateSV is emitted.
+# --tumorBam with no normalBam is Manta 1.6.0's documented tumor-only mode;
+# do not use --bam here (that selects the germline single-sample workflow).
 when = "wildcard.control == ''"
 shell = """
 mkdir -p manta logs && \
 rm -rf manta/{pair_id} && \
 configManta.py \
-    --bam {input[0]} \
+    --tumorBam {input[0]} \
     --referenceFasta {input[1]} \
     --runDir manta/{pair_id} \
     {config.sv_exome_args} \
@@ -126,16 +129,16 @@ bcftools index -t -f {output[0]} 2>> logs/sv_filter_{pair_id}.log
 
 [[rules]]
 name = "sv_deliver_tumoronly"
-description = "Deliver tumor-only Manta candidateSV (unscored, no PASS filter)"
-input = ["manta/{pair_id}/results/variants/candidateSV.vcf.gz"]
+description = "Deliver tumor-only Manta tumorSV (unscored, with PR/SR support)"
+input = ["manta/{pair_id}/results/variants/tumorSV.vcf.gz"]
 output = [
-    "deliver/{pair_id}.sv.candidate.vcf.gz",
-    "deliver/{pair_id}.sv.candidate.vcf.gz.tbi",
+    "deliver/{pair_id}.sv.tumoronly.vcf.gz",
+    "deliver/{pair_id}.sv.tumoronly.vcf.gz.tbi",
 ]
-# Keep: delivery SV VCF (tumor-only candidateSV, unscored).
+# Keep: delivery SV VCF (tumor-only tumorSV, unscored, PR/SR retained).
 protected_output = [
-    "deliver/{pair_id}.sv.candidate.vcf.gz",
-    "deliver/{pair_id}.sv.candidate.vcf.gz.tbi",
+    "deliver/{pair_id}.sv.tumoronly.vcf.gz",
+    "deliver/{pair_id}.sv.tumoronly.vcf.gz.tbi",
 ]
 threads = 2
 memory = "4G"

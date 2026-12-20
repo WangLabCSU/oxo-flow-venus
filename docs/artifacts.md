@@ -142,10 +142,10 @@ chr-scattered pattern.
 | Rule (×n) | Output | Class | Notes |
 |---|---|---|---|
 | `manta_paired` ×10 | `manta/{pair_id}/results/variants/somaticSV.vcf.gz` + `.tbi` | **A** | full scored somatic set behind the PASS-only delivery |
-| `manta_tumoronly` | `.../candidateSV.vcf.gz` + `.tbi` | — (would be A) | defined, 0 instances |
+| `manta_tumoronly` | `.../tumorSV.vcf.gz` + `.tbi` | — (would be A) | defined, 0 instances; Manta `--tumorBam` tumor-only mode with PR/SR support |
 | `sv_deliver_paired` ×10 | `deliver/{pair_id}.sv.vcf.gz` + `.tbi` | **A** | |
-| `sv_deliver_tumoronly` | `deliver/{pair_id}.sv.candidate.vcf.gz` + `.tbi` | — (would be A) | defined, 0 instances |
-| — | `manta/{pair_id}/workspace/`, `results/{evidence,stats}/`, run metadata, undeclared `results/variants/{candidateSV,candidateSmallIndels,diploidSV}.vcf.gz(.tbi)` | D | `diploidSV` = germline calls, worth archiving before manual rm |
+| `sv_deliver_tumoronly` | `deliver/{pair_id}.sv.tumoronly.vcf.gz` + `.tbi` | — (would be A) | defined, 0 instances |
+| — | `manta/{pair_id}/workspace/`, `results/{evidence,stats}/`, run metadata, undeclared `results/variants/{candidateSV,candidateSmallIndels,diploidSV}.vcf.gz(.tbi)` (paired) or `candidateSV`/`candidateSmallIndels` (tumor-only) | D | `diploidSV` = germline calls, worth archiving before manual rm |
 
 ### MSI (`rules/msi.oxoflow`)
 
@@ -203,7 +203,7 @@ chr-scattered pattern.
 | `pvacseq_run` ×pairs | `neoantigen/{pair_id}/filtered.tsv`, `alleles.txt` | (undeclared-class) | `run/` dir (MHC_Class_I predictions) is D-class scratch; carries the predictor-native immunogenicity score columns (PRIME/BigMHC_IM/BigMHC_EL/MixMHCpred) |
 | `neoantigen_report` ×pairs | `neoantigen/{pair_id}.{candidates.tsv,summary.tsv,report.md}` | (undeclared-class) | per-patient burden deliverables |
 | `pvacfuse_run_paired` ×pairs | `neoantigen/{pair_id}/{fuse.filtered.tsv,fuse.alleles.txt}` | (undeclared-class) | pVACfuse on Manta PASS SV via `manta_to_arriba.py`; `fuse_run/` scratch is D-class |
-| `pvacfuse_run_tumoronly` ×pairs | `neoantigen/{pair_id}/{fuse.candidate.filtered.tsv,fuse.alleles.txt}` | (undeclared-class) | complementary when-gate twin on candidateSV — distinct filename so unscored calls are never confused with PASS-scored ones |
+| `pvacfuse_run_tumoronly` ×pairs | `neoantigen/{pair_id}/{fuse.candidate.filtered.tsv,fuse.alleles.txt}` | (undeclared-class) | complementary when-gate twin on tumorSV — distinct filename so unscored calls are never confused with PASS-scored ones |
 | `scrna_corroboration` ×pairs | `scrna_corr/{pair_id}.tsv` (protected) | (undeclared-class) | opt-in `run_scrna_corr`; per-gene %positive from the pair's filter_feature.h5ad (no malignant annotation — caveat in report text) |
 | `neoantigen_report_scrna` ×pairs | (same 3 paths as `neoantigen_report`) | (undeclared-class) | complementary when-gate twin adding `--scrna-corr`; exactly one of the two runs per pair |
 | `msi_frameshift_page` ×1 | `report/msi_frameshift_cohort.{tsv,md}` | (undeclared-class) | MSI-H × frameshift join page; every missing cell is the explicit sentinel `not_available` (see `scripts/msi_frameshift_join.py`) |
@@ -260,7 +260,6 @@ convention the evidence/biomarker/therapy tables are declared
 
 | Path | Producer | Count (this cohort) |
 |---|---|---|
-| `align/{sample}/{sample}.markdup.bai` | Picard `--CREATE_INDEX` | 20 |
 | `manta/{pair_id}/workspace/`, `results/{evidence,stats}/`, `runWorkflow.py`, `*.config.pickle`, `workflow.*.log.txt` | Manta | 10 dirs |
 | `manta/{pair_id}/results/variants/{candidateSV,candidateSmallIndels,diploidSV}.vcf.gz(.tbi)` (paired) | Manta | ~5 files/pair |
 | `vcf.raw/{pair_id}/{chr}.vcf.gz.tbi` | auto-created scatter-VCF index (undeclared) — survives `clean` | 240 |

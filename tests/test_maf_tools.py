@@ -112,6 +112,11 @@ class Vcf2mafHelpers(unittest.TestCase):
         # tumor-only: one column, normal -1
         self.assertEqual(
             v2m.resolve_sample_columns(["TUMOR"], "TUMOR", ""), (0, -1))
+        # multi-sample mismatch must fail closed, never guess (1, 0)
+        with self.assertRaises(ValueError):
+            v2m.resolve_sample_columns(["N", "T"], "NORMAL", "TUMOR")
+        with self.assertRaises(ValueError):
+            v2m.resolve_sample_columns(["S1", "S2"], "TUMOR", "")
 
 
 class Vcf2mafEndToEnd(unittest.TestCase):
@@ -144,6 +149,23 @@ class Vcf2mafEndToEnd(unittest.TestCase):
             self.assertEqual(r["HGVSc"], "c.12A>C")
             self.assertEqual(r["HGVSp"], "p.T4A")
             self.assertEqual(r["Transcript_ID"], "ENST1")
+
+    def test_sample_id_mismatch_cli_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            vcf = os.path.join(tmp, "in.vcf")
+            write_vcf(vcf, "7\t100\t.\tA\tG\t.\tPASS\t"
+                           "CSQ=A|missense_variant|EGFR|ENST1|c.1A>G|p.T1A\t"
+                           "GT:DP:AD\t0/1:10:5,5\t0/1:10:5,5\n")
+            out = os.path.join(tmp, "out.maf")
+            proc = subprocess.run(
+                [sys.executable,
+                 os.path.join(REPO, "scripts", "vcf2maf_light.py"),
+                 "--vcf", vcf, "--tumor-id", "TUMOR_X",
+                 "--normal-id", "NORMAL_X", "--output", out],
+                capture_output=True, text=True)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("refusing to guess", proc.stderr)
+            self.assertFalse(os.path.exists(out))
 
     def test_deletion_coordinates_and_indel_padding(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -268,7 +290,7 @@ class TmbEndToEnd(unittest.TestCase):
             self.assertEqual(p1["all_somatic_mut_per_mb"], f"{3/3000:.3f}")
             self.assertIn("Pt02-TD", rows)
 
-    def test_target_bed_shrinks_coding_mb(self):
+    def test_target_bed_uses_gtf_cds_intersection(self):
         with tempfile.TemporaryDirectory() as tmp:
             maf = os.path.join(tmp, "a.maf")
             with open(maf, "w") as fh:
@@ -278,22 +300,78 @@ class TmbEndToEnd(unittest.TestCase):
                 ]))
             bed = os.path.join(tmp, "targets.bed")
             with open(bed, "w") as fh:
-                fh.write("1\t0\t1000000\n")  # 1 Mb < 34 Mb coding default
+                # 2 Mb capture, but only 300 kb of CDS inside it
+                fh.write("chr1\t0\t2000000\n")
+            gtf = os.path.join(tmp, "genes.gtf")
+            with open(gtf, "w") as fh:
+                fh.write("chr1\tsrc\tCDS\t1\t100001\t.\t+\t.\t"
+                         "gene_id \"G1\"; transcript_id \"T1\";\n")
+                fh.write("chr1\tsrc\tCDS\t500001\t700000\t.\t+\t.\t"
+                         "gene_id \"G2\"; transcript_id \"T2\";\n")
+                # outside the capture: must not inflate coding denominator
+                fh.write("chr1\tsrc\tCDS\t3000001\t4000000\t.\t+\t.\t"
+                         "gene_id \"G3\"; transcript_id \"T3\";\n")
             out = os.path.join(tmp, "tmb.tsv")
             proc = subprocess.run(
                 [sys.executable,
                  os.path.join(REPO, "scripts", "tmb_from_maf.py"),
-                 "--mafs", maf, "--target-bed", bed, "--output", out],
+                 "--mafs", maf, "--gtf", gtf, "--target-bed", bed,
+                 "--output", out],
                 capture_output=True, text=True)
             assert proc.returncode == 0, proc.stderr
             with open(out) as fh:
                 body = [ln.split("\t") for ln in fh.read().splitlines()[1:]]
-            # coding territory clamped to the captured 1.0 Mb; target also 1.0
-            self.assertEqual(body[0][5], "1.00")   # coding_mb
-            self.assertEqual(body[0][6], "1.00")   # target_mb
-            self.assertEqual(body[0][7], "1.000")  # 1 mut / 1 Mb
+            # coding CDS ∩ capture = 0.30 Mb (not the 2.0 Mb capture or 34 Mb)
+            self.assertEqual(body[0][5], "0.30")   # coding_mb
+            self.assertEqual(body[0][6], "2.00")   # target_mb
+            self.assertEqual(body[0][7], f"{1/0.30:.3f}")
 
-    def test_empty_maf_zero_row(self):
+    def test_empty_bed_and_bed_without_gtf_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            maf = os.path.join(tmp, "a.maf")
+            with open(maf, "w") as fh:
+                fh.write(maf_text([
+                    ("1", "100", "100", "A", "G", "T1", "SNP",
+                     "Missense_Mutation"),
+                ]))
+            bed = os.path.join(tmp, "empty.bed")
+            open(bed, "w").close()
+            gtf = os.path.join(tmp, "g.gtf")
+            with open(gtf, "w") as fh:
+                fh.write("chr1\ts\tCDS\t1\t100\t.\t+\t.\t"
+                         "gene_id \"G\";\n")
+            out = os.path.join(tmp, "tmb.tsv")
+            proc = subprocess.run(
+                [sys.executable,
+                 os.path.join(REPO, "scripts", "tmb_from_maf.py"),
+                 "--mafs", maf, "--gtf", gtf, "--target-bed", bed,
+                 "--output", out],
+                capture_output=True, text=True)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("no positive-length intervals", proc.stderr)
+            # capture size without a GTF is rejected (never used as coding Mb)
+            proc2 = subprocess.run(
+                [sys.executable,
+                 os.path.join(REPO, "scripts", "tmb_from_maf.py"),
+                 "--mafs", maf, "--target-bed", bed,
+                 "--output", out],
+                capture_output=True, text=True)
+            self.assertNotEqual(proc2.returncode, 0)
+
+    def test_missing_maf_fails_loud(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "tmb.tsv")
+            proc = subprocess.run(
+                [sys.executable,
+                 os.path.join(REPO, "scripts", "tmb_from_maf.py"),
+                 "--mafs", os.path.join(tmp, "nope.maf"),
+                 "--samples", "T1", "--output", out],
+                capture_output=True, text=True)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("does not exist", proc.stderr)
+            self.assertFalse(os.path.exists(out))
+
+    def test_header_only_maf_emits_zero_row_for_known_sample(self):
         with tempfile.TemporaryDirectory() as tmp:
             maf = os.path.join(tmp, "a.maf")
             with open(maf, "w") as fh:
@@ -302,16 +380,23 @@ class TmbEndToEnd(unittest.TestCase):
             proc = subprocess.run(
                 [sys.executable,
                  os.path.join(REPO, "scripts", "tmb_from_maf.py"),
-                 "--mafs", maf, "--output", out],
+                 "--mafs", maf, "--samples", "Pt01-TD", "--output", out],
                 capture_output=True, text=True)
             assert proc.returncode == 0, proc.stderr
             import csv
             with open(out) as fh:
                 rows = list(csv.DictReader(fh, delimiter="\t"))
-            # no samples -> header-only table (no fabricated zero rows)
-            self.assertEqual(rows, [])
-            with open(out) as fh:
-                self.assertTrue(fh.readline().startswith("sample\t"))
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["sample"], "Pt01-TD")
+            self.assertEqual(rows[0]["total_pass_variants"], "0")
+            self.assertEqual(rows[0]["tmb_mut_per_mb"], "0.000")
+            # without --samples a header-only MAF cannot identify a sample
+            proc2 = subprocess.run(
+                [sys.executable,
+                 os.path.join(REPO, "scripts", "tmb_from_maf.py"),
+                 "--mafs", maf, "--output", out],
+                capture_output=True, text=True)
+            self.assertNotEqual(proc2.returncode, 0)
 
 
 if __name__ == "__main__":

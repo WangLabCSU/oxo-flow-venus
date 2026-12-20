@@ -73,7 +73,13 @@ def read_tsv(path):
 
 
 def sample_name(path):
-    return os.path.basename(path).split(".")[0]
+    """Strip only the known summary-file suffix; sample IDs may contain dots
+    (e.g. Pt.01.summary.tsv -> Pt.01), so never split at the first dot."""
+    name = os.path.basename(path)
+    for suffix in (".summary.tsv", ".tsv", ".txt"):
+        if name.endswith(suffix):
+            return name[:-len(suffix)]
+    return name
 
 
 def collect_row(path):

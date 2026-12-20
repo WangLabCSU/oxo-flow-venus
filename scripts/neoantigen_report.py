@@ -25,8 +25,10 @@ the pair's RNA featureCounts, and emits:
 
 Honesty rules:
   - MHC-I is MHCflurry; MHC-II is MHCnuggetsII + MixMHC2pred (both free --
-    no DTU academic license). If the class-II table is absent the class-II
-    rows say not_produced, never silence.
+    no DTU academic license). A missing class-II table is legitimate only
+    when no class-II allele was typed; when class-II alleles were typed a
+    missing/empty/malformed table is a hard failure (never a silent
+    not_produced false negative).
   - the germline flag (flag_not_germline) is a FLAG, never a drop. pVACseq's
     all_epitopes stores only the derived `Normal VAF` (pVACtools reads the
     VCF FORMAT AF first -- a Dirichlet posterior mean that is nonzero even
@@ -40,9 +42,10 @@ Honesty rules:
   - no candidates / unparseable input -> fixed-schema rows, never an empty TSV
 Column matching is alias-based against pVACtools 7.x real column names (Best
 MT IC50 Score / Gene Name / ...); unknown headers fail loud with the header
-dump. The optional class-II table fails SOFT (a not_produced row) because
-pVACtools legitimately writes no MHC_Class_II report when no class-II allele
-was typed.
+dump. The optional class-II table is interpreted from typed-HLA state: a
+header-valid empty table or absent table with zero typed class-II alleles is
+an explicit not_produced; absence/emptiness/malformed header with typed
+class-II alleles fails loud.
 Streaming: the class-I all-epitopes table can hold ~1.9M rows (Pt09), so it
 is streamed row-by-row, never loaded whole.
 Stdlib only.
@@ -135,7 +138,9 @@ ALIASES = {
     "normal_depth": ["Normal Depth"],
 }
 
-# class-I contract (fail loud); class-II relaxes to a soft not_produced.
+# Both class-I and class-II tables must carry the core columns; absence of a
+# class-II table is handled from typed-allele state in main(), never by
+# silently accepting an empty/malformed file here.
 REQUIRED_COLS = ("gene", "epitope", "hla_allele", "mt_score_nm")
 
 
@@ -155,32 +160,23 @@ def _colmap_of(header):
     return colmap
 
 
-def iter_table(path, required=True):
+def iter_table(path):
     """Stream row dicts from a pVACseq epitope TSV (never loads the whole
-    file -- the class-I all-epitopes table can hold ~1.9M rows). required=True
-    -> fail loud on a bad header (the class-I contract); required=False ->
-    yield nothing with a stderr note (the optional class-II contract, since
-    pVACtools writes no MHC_Class_II report when no class-II allele typed)."""
+    file -- the class-I all-epitopes table can hold ~1.9M rows).  Fail loud
+    on an empty file or a malformed header; a legitimate no-class-II result
+    is an empty body under a valid header (or no table at all when no
+    class-II allele was typed, handled by main())."""
     with open_tsv(path) as fh:
         header_line = fh.readline()
         if not header_line:
-            if required:
-                raise SystemExit(f"[neoantigen_report] {path} is empty")
-            sys.stderr.write(f"[neoantigen_report] {path} is empty -- "
-                             f"class-II predictions not produced\n")
-            return
+            raise SystemExit(f"[neoantigen_report] {path} is empty")
         header = header_line.rstrip("\n").split("\t")
         colmap = _colmap_of(header)
         missing = [c for c in REQUIRED_COLS if c not in colmap]
         if missing:
-            if required:
-                raise SystemExit(
-                    f"[neoantigen_report] {path}: missing columns {missing}; "
-                    f"header was: {header}")
-            sys.stderr.write(f"[neoantigen_report] {path}: no class-II table "
-                             f"(missing {missing}) -- treating as "
-                             f"not_produced\n")
-            return
+            raise SystemExit(
+                f"[neoantigen_report] {path}: missing columns {missing}; "
+                f"header was: {header}")
         idx = {canon: header.index(h) for canon, h in colmap.items()}
         ncols = len(header)
         for ln in fh:
@@ -191,7 +187,7 @@ def iter_table(path, required=True):
 
 
 def read_table(path):
-    return list(iter_table(path, required=True))
+    return list(iter_table(path))
 
 
 def read_tpm_map(counts_path, gene_map_path):
@@ -446,19 +442,58 @@ def main():
     ap.add_argument("--out-md", required=True)
     args = ap.parse_args()
 
+    # Typed HLA state is needed BEFORE interpreting class-II outputs: a
+    # missing MHC_Class_II table is legitimate only when no class-II allele
+    # was typed; when class-II alleles were typed a missing/empty table is a
+    # predictor/output failure and must not be reported as an empty result.
+    typed = set()
+    class2_chains = set()
+    with open(args.hla_tsv) as fh:
+        for r in csv.DictReader(fh, delimiter="\t"):
+            for k in ("allele_1", "allele_2"):
+                a = r.get(k, "").strip()
+                if not a:
+                    continue
+                typed.add(a)
+                bare = a[4:] if a.startswith("HLA-") else a
+                if any(bare.startswith(p)
+                       for p in CLASS_II_ALPHA + CLASS_II_BETA):
+                    class2_chains.add(bare)
+    usable = set()
+    if args.usable_alleles and os.path.exists(args.usable_alleles):
+        with open(args.usable_alleles) as fh:
+            usable = {a.strip() for a in fh.read().split(",") if a.strip()}
+
     # Stream the class-I all-epitopes table into a bounded best-per-key map.
     n_rows = 0
     bpk = BestPerKey()
-    for r in iter_table(args.pvac_tsv, required=True):
+    for r in iter_table(args.pvac_tsv):
         n_rows += 1
         bpk.add(r)
     cands1 = bpk.finalize("I")
 
     class2_rows = []
-    class2_produced = False
-    if args.pvac_tsv_class2 and os.path.exists(args.pvac_tsv_class2):
-        class2_rows = list(iter_table(args.pvac_tsv_class2, required=False))
-        class2_produced = bool(class2_rows)
+    class2_path = args.pvac_tsv_class2
+    class2_exists = bool(class2_path and os.path.exists(class2_path))
+    if class2_chains:
+        # A class-II allele was typed: pVACseq must have produced its
+        # MHC_Class_II table.  iter_table fails loudly on missing/empty or
+        # malformed headers instead of silently reporting not_produced.
+        if not class2_exists:
+            raise SystemExit(
+                f"[neoantigen_report] class-II allele(s) typed "
+                f"({';'.join(sorted(class2_chains))}) but class-II table is "
+                f"missing: {class2_path!r}")
+        class2_rows = list(iter_table(class2_path))
+    elif class2_exists and os.path.getsize(class2_path) > 0:
+        # No class-II allele typed but a real table exists (e.g. a manually
+        # supplied run): consume it strictly rather than ignoring it.
+        class2_rows = list(iter_table(class2_path))
+    elif class2_path:
+        sys.stderr.write(
+            f"[neoantigen_report] no class-II allele typed; {class2_path} "
+            f"empty/absent -- legitimate not_produced\n")
+    class2_produced = bool(class2_rows)
     cands2 = BestPerKey()
     for r in class2_rows:
         cands2.add(r)
@@ -512,24 +547,6 @@ def main():
                 and is_frameshift(r.get("variant_type", "")))
     n2_pass_all = sum(1 for r in cands2 if r.get("pass_all") == "1")
 
-    typed = set()
-    class2_chains = set()
-    with open(args.hla_tsv) as fh:
-        for r in csv.DictReader(fh, delimiter="\t"):
-            for k in ("allele_1", "allele_2"):
-                a = r.get(k, "").strip()
-                if not a:
-                    continue
-                typed.add(a)
-                bare = a[4:] if a.startswith("HLA-") else a
-                if any(bare.startswith(p)
-                       for p in CLASS_II_ALPHA + CLASS_II_BETA):
-                    class2_chains.add(bare)
-    usable = set()
-    if args.usable_alleles and os.path.exists(args.usable_alleles):
-        with open(args.usable_alleles) as fh:
-            usable = {a.strip() for a in fh.read().split(",") if a.strip()}
-
     mode_caveat = (
         "tumor-only: putative somatic -- without a matched normal, germline "
         "polymorphisms can masquerade as somatic candidates; burden numbers "
@@ -537,14 +554,21 @@ def main():
         if args.mode == "tumor_only" else
         "paired (matched normal filtered); still research-grade, orthogonal "
         "confirmation required")
-    class2_note = (
-        f"MHC-II via {args.class2_predictors} (both free/open -- no DTU "
-        f"academic license needed); applied to the {len(class2_chains)} "
-        f"typed class-II chain(s), paired into heterodimers by pVACtools"
-        if class2_produced else
-        f"MHC-II ({args.class2_predictors}) table not produced for this "
-        f"sample -- no class-II allele typed or no class-II binding survived "
-        f"the filter; this is an explicit not_produced, not an omission")
+    if class2_produced:
+        class2_note = (
+            f"MHC-II via {args.class2_predictors} (both free/open -- no DTU "
+            f"academic license needed); applied to the {len(class2_chains)} "
+            f"typed class-II chain(s), paired into heterodimers by pVACtools")
+    elif class2_chains:
+        class2_note = (
+            f"MHC-II via {args.class2_predictors}: {len(class2_chains)} "
+            f"class-II chain(s) typed, but the MHC_Class_II table has no "
+            f"binding rows for this sample -- explicit not_produced")
+    else:
+        class2_note = (
+            f"MHC-II ({args.class2_predictors}) table not produced because "
+            f"no class-II allele was typed for this sample -- explicit "
+            f"not_produced, not an omission")
 
     all_epi_src = ("pVACseq all_epitopes (every computed epitope; no row "
                    "dropped)" if args.all_epitopes else
@@ -698,8 +722,7 @@ def main():
                      f"{len(class2_chains)} class-II chain(s) typed\n")
         else:
             fh.write(f"- **MHC-II**: not produced for this sample "
-                     f"(no class-II allele typed or no class-II binding "
-                     f"survived the filter)\n")
+                     f"({class2_note})\n")
         fh.write(f"- Expression filter (TPM >= {args.expr_tpm:g}): "
                  f"{n_tpm_pass}/{len(strong_rows) or 0} MHC-I strong binders "
                  f"pass\n")

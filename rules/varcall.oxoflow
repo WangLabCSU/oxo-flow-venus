@@ -6,7 +6,11 @@ description = "Somatic SNV/indel calling: per-chromosome Mutect2 scatter (paired
 # paths — the engine instantiates exactly one per (pair_id, chr) based on
 # whether the pair declares a control sample.
 # config.mutect_target_args passes the capture intervals in WES/panel mode
-# (e.g. "-L /path/exome.bed"); keep it empty for WGS. The default
+# (e.g. "-L /path/exome.bed"); keep it empty for WGS. Mutect2 always runs with
+# --interval-set-rule INTERSECTION so the per-chromosome scatter interval and
+# the capture -L set are intersected: GATK4's default UNION would call the
+# whole chromosome and silently make the WES/panel restriction ineffective.
+# Do not add another --interval-set-rule inside mutect_target_args. The default
 # --panel-of-normals is the 1000G general PoN (germline-artifact filtering for
 # WGS); for WES/panel cohorts supply a matched PoN via config.pon.
 # Each Mutect2 instance writes three files:
@@ -49,6 +53,7 @@ gatk --java-options "-Xmx{effective_memory_mb}m" Mutect2 \
     -I {input[0]} -I {input[2]} \
     -normal {control} \
     -L {chr} \
+    --interval-set-rule INTERSECTION \
     {config.mutect_target_args} \
     --germline-resource {input[6]} \
     --panel-of-normals {input[7]} \
@@ -85,6 +90,7 @@ gatk --java-options "-Xmx{effective_memory_mb}m" Mutect2 \
     -R {input[2]} \
     -I {input[0]} \
     -L {chr} \
+    --interval-set-rule INTERSECTION \
     {config.mutect_target_args} \
     --germline-resource {input[4]} \
     --panel-of-normals {input[5]} \

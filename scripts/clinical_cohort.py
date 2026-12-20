@@ -29,7 +29,10 @@ def main():
 
     cols = ["pair_id", "class", "biomarker", "amp_tier", "detail",
             "evidence", "therapies_civic", "clinvar_sig", "caveat",
-            "civic_diseases", "evidence_types", "nmpa_key"]
+            "civic_diseases", "evidence_types", "nmpa_key",
+            "oncokb_level", "oncokb_treatment", "oncokb_mutation_effect",
+            "oncokb_oncogenic", "oncokb_fda_level", "oncokb_tumor_type",
+            "oncokb_data_version"]
     thcols = ["pair_id", "biomarker", "therapy", "target_or_context",
               "region_or_approval", "line_or_level", "requires", "source",
               "kb_tag"]

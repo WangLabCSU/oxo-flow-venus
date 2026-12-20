@@ -26,6 +26,7 @@ import manta_to_arriba as mta  # noqa: E402
 import msi_frameshift_join as mfj  # noqa: E402
 import neoantigen_report as nr  # noqa: E402
 import pvac_alleles  # noqa: E402
+import scrna_corroboration as scrna_corr  # noqa: E402
 import tcr_report  # noqa: E402
 
 SPEC_RESULT = (
@@ -295,6 +296,14 @@ class CollectNeoantigenTest(unittest.TestCase):
             self.assertEqual([by_a["sample"], by_b["sample"]], ["GC01", "GC02"])
 
 
+class CollectNeoantigenSampleName(unittest.TestCase):
+    def test_sample_id_keeps_internal_dots(self):
+        self.assertEqual(collect_neoantigen.sample_name(
+            "/x/neoantigen/Pt.01.summary.tsv"), "Pt.01")
+        self.assertEqual(collect_neoantigen.sample_name("/x/GC01.summary.tsv"),
+                         "GC01")
+
+
 class TcrReportTest(unittest.TestCase):
     """venus#31 P1 item 2: TRUST4 report.tsv -> TCRbeta clonotype TSV.
 
@@ -380,13 +389,123 @@ class TcrReportTest(unittest.TestCase):
                 self.run_cli(tmp, "count\tfreq\n1\t1e0\n")
 
 
+class NeoantigenClassII(unittest.TestCase):
+    """Class-II output handling must distinguish legitimate no-class-II from
+    a missing/malformed class-II table when class-II alleles were typed."""
+
+    PVAC_ROW = ("EGFR\tmissense_variant\tHLA-A*02:01\tGVLVGVAPE\t"
+                "2.5\t0.1\t0.4\tp.E12D\t12\tENST1\n")
+    C2_ROW = ("EGFR\tmissense_variant\tHLA-DRB1*04:01\tGVLVGVAPELK\t"
+              "25\t1.0\t0.4\tp.E12D\t12\tENST1\n")
+    HLA_I = "T1\tA\tHLA-A*02:01\tHLA-A*24:02\n"
+    HLA_II = "T1\tDRB1\tHLA-DRB1*04:01\tHLA-DRB1*07:01\n"
+
+    def make_args(self, tmp, hla_rows, class2_path=None, write_class2_rows=None):
+        pvac = os.path.join(tmp, "filtered.tsv")
+        write_tsv(pvac, PVAC_7X_COLS + self.PVAC_ROW)
+        hla = os.path.join(tmp, "alleles.tsv")
+        write_tsv(hla, "sample\tgene\tallele_1\tallele_2\n" + hla_rows)
+        args = ["--pvac-tsv", pvac, "--all-epitopes", "--hla-tsv", hla,
+                "--patient", "T1", "--predictors", "MHCflurry",
+                "--out-candidates", os.path.join(tmp, "c.tsv"),
+                "--out-summary", os.path.join(tmp, "s.tsv"),
+                "--out-md", os.path.join(tmp, "r.md")]
+        if class2_path is None:
+            class2_path = os.path.join(tmp, "class2.tsv")
+        if write_class2_rows is not None:
+            write_tsv(class2_path, PVAC_7X_COLS + write_class2_rows)
+        args += ["--pvac-tsv-class2", class2_path]
+        return args, class2_path
+
+    def run_report_cli(self, tmp, hla_rows, class2_path=None,
+                       write_class2_rows=None):
+        args, c2 = self.make_args(tmp, hla_rows, class2_path,
+                                  write_class2_rows)
+        proc = subprocess.run(
+            [sys.executable, os.path.join(REPO, "scripts",
+                                          "neoantigen_report.py"), *args],
+            capture_output=True, text=True)
+        if proc.returncode != 0:
+            return proc, None, None, None
+        with open(os.path.join(tmp, "s.tsv")) as fh:
+            summary = {(r["metric"], r["value"]) for r in
+                       csv.DictReader(fh, delimiter="\t")}
+        with open(os.path.join(tmp, "c.tsv")) as fh:
+            cands = list(csv.DictReader(fh, delimiter="\t"))
+        with open(os.path.join(tmp, "r.md")) as fh:
+            md = fh.read()
+        return proc, summary, cands, md
+
+    def test_typed_class_ii_with_rows_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc, summary, cands, md = self.run_report_cli(
+                tmp, self.HLA_I + self.HLA_II,
+                write_class2_rows=self.C2_ROW)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertTrue(any(c["mhc_class"] == "II" for c in cands))
+            self.assertIn(("class2_hla_chains_typed", "2"), summary)
+            self.assertIn(("class2_unique_candidates", "1"), summary)
+            self.assertIn("2 class-II chain(s) typed", md)
+
+    def test_typed_class_ii_missing_table_fails_loud(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc, _, _, _ = self.run_report_cli(tmp, self.HLA_I + self.HLA_II)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("class-II allele(s) typed", proc.stderr)
+            self.assertIn("missing", proc.stderr)
+
+    def test_typed_class_ii_empty_or_malformed_table_fails_loud(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            c2 = os.path.join(tmp, "class2.tsv")
+            open(c2, "w").close()
+            proc, _, _, _ = self.run_report_cli(
+                tmp, self.HLA_I + self.HLA_II, class2_path=c2)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("is empty", proc.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            c2 = os.path.join(tmp, "class2.tsv")
+            write_tsv(c2, "wrong\theader\n")
+            proc, _, _, _ = self.run_report_cli(
+                tmp, self.HLA_I + self.HLA_II, class2_path=c2)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("missing columns", proc.stderr)
+
+    def test_typed_class_ii_header_only_is_explicit_not_produced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc, summary, cands, md = self.run_report_cli(
+                tmp, self.HLA_I + self.HLA_II, write_class2_rows="")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertFalse(any(c["mhc_class"] == "II" for c in cands))
+            self.assertIn(("class2_hla_chains_typed", "2"), summary)
+            self.assertIn("typed, but the MHC_Class_II table has no "
+                          "binding rows", md)
+
+    def test_untyped_class_ii_absent_is_legitimate_not_produced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc, summary, cands, md = self.run_report_cli(tmp, self.HLA_I)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertFalse(any(c["mhc_class"] == "II" for c in cands))
+            self.assertIn(("class2_hla_chains_typed", "0"), summary)
+            self.assertIn("no class-II allele was typed", md)
+            self.assertIn("not produced", md)
+
+    def test_untyped_class_ii_header_only_is_legitimate_not_produced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc, summary, cands, md = self.run_report_cli(
+                tmp, self.HLA_I, write_class2_rows="")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertFalse(any(c["mhc_class"] == "II" for c in cands))
+            self.assertIn("no class-II allele was typed", md)
+
+
 class MantaToArribaTest(unittest.TestCase):
     """venus#31 P1 item 1: Manta BND -> Arriba-format TSV for pVACfuse.
 
     Tiny synthetic genome + GTF + VCF; fetch is injected so the conversion
     core stays stdlib-only. Donor: GENEA (+ strand, chr1, CDS 51-150, ATG at
     51..53, AAA codons, TAA stop at 141..143); acceptor: GENEB (- strand,
-    chr2, CDS 51-150, ATG at 51..53, CCC codons, TTT stop at 141..143).
+    chr2, CDS 51-150, ATG at 51..53, CCC codons, genomic TTA at 141..143
+    (reverse complement TAA stop in the minus-strand transcript)).
     """
 
     GTF = (
@@ -408,7 +527,7 @@ class MantaToArribaTest(unittest.TestCase):
     def fetch(chrom, s, e):
         genome = {
             "chr1": ("N" * 50 + "ATG" + "AAA" * 29 + "TAA" + "GGG" * 2),
-            "chr2": ("N" * 50 + "ATG" + "CCC" * 29 + "TTT" + "GGG" * 2),
+            "chr2": ("N" * 50 + "ATG" + "CCC" * 29 + "TTA" + "GGG" * 2),
         }
         genome = {c: s2.ljust(200, "N") for c, s2 in genome.items()}
         return genome[chrom][s:e]
@@ -471,6 +590,66 @@ class MantaToArribaTest(unittest.TestCase):
                                    samples=("NORMAL", "TUMOR"))
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["split_reads1"], 7)
+
+    def _stop_fusion(self, donor_tail="AAA", acceptor_codons=("AAA", "TAA")):
+        # Minimal synthetic 5'/3' fusion: donor + strand chr1 CDS 1..15,
+        # acceptor + strand chr2 CDS 1..30; donor keeps LEFT of pos 15
+        # (5 codons), acceptor keeps RIGHT of pos 15 (includes anchor base).
+        tx_by_id = {
+            "T1": {"tid": "T1", "gene": "GENEA", "chrom": "chr1",
+                   "strand": "+", "cds": [(1, 15)]},
+            "T2": {"tid": "T2", "gene": "GENEB", "chrom": "chr2",
+                   "strand": "+", "cds": [(1, 30)]},
+        }
+        genes = {"GENEA": ("chr1", 1, 15, "+"),
+                 "GENEB": ("chr2", 1, 30, "+")}
+        donor = "ATG" + "AAA" * 3 + donor_tail  # 15 nt total
+        # first 14 nt before anchor, then acceptor codons starting at pos 15
+        accept = "CCC" * 4 + "CC" + "".join(acceptor_codons) + "AAA" * 4
+        seqs = {"chr1": donor.ljust(30, "N"),
+                "chr2": accept.ljust(60, "N")}
+
+        def fetch(chrom, s, e):
+            return seqs[chrom][s:e]
+
+        rec = {"chrom": "chr1", "pos": 15, "id": "B1", "alt": "N[chr2:15[N",
+               "fmt": {"TUMOR": {"PR": "0,12", "SR": "0,7"}}}
+        mate = {"chrom": "chr2", "pos": 15, "id": "B2", "alt": "[chr1:15[N",
+                "fmt": {"TUMOR": {"PR": "0,12", "SR": "0,6"}}}
+        skipped = {}
+        row = mta.build_fusion_row(rec, mate, "chr2", 15, "LEFT", "RIGHT",
+                                   tx_by_id, genes, fetch, 0, "TUMOR",
+                                   skipped)
+        return row, skipped
+
+    def test_first_stop_after_junction_terminates_peptide(self):
+        for stop in ("TAA", "TAG", "TGA"):
+            row, skipped = self._stop_fusion(acceptor_codons=("AAA", stop))
+            self.assertIsNotNone(row, (stop, skipped))
+            peptide = row["peptide_sequence"]
+            # donor 5 codons + '|' + one acceptor codon; stop and downstream
+            # AAA codons are NOT translated through.
+            self.assertEqual(peptide, f"{'MK' + 'K' * 3}|K")
+            self.assertNotIn("*", peptide)
+
+    def test_stop_before_junction_and_immediate_stop_are_rejected(self):
+        row, skipped = self._stop_fusion(donor_tail="TAA")
+        self.assertIsNone(row)
+        self.assertTrue(any(k.startswith("stop codon before junction")
+                            for k in skipped))
+        row2, skipped2 = self._stop_fusion(acceptor_codons=("TAA", "AAA"))
+        self.assertIsNone(row2)
+        self.assertTrue(any(k.startswith("stop codon immediately after junction")
+                            for k in skipped2))
+
+    def test_tumor_only_tumor_sv_support_counts_are_used(self):
+        vcf = self.make_vcf("N]chr2:120]", "]chr1:100]N", samples=("Pt01-TD",),
+                            pr="3,12", sr="1,7")
+        rows, _ = mta.convert(vcf, self.gtf, self.fetch)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["discordant_mates"], 12)
+        self.assertEqual(rows[0]["split_reads1"], 7)
+        self.assertEqual(rows[0]["split_reads2"], 7)
 
     def test_zero_fusions_writes_header_only_tsv(self):
         out = os.path.join(self._tmp.name, "out.tsv")
@@ -823,6 +1002,27 @@ class ScrnaCorroborationTest(unittest.TestCase):
             with_cluster=True)
         by_gene = {r["gene"]: r for r in rows}
         self.assertEqual(by_gene["EGFR"]["per_cluster_pct"], "c0:3/4; c1:0/2")
+
+    def test_missing_cluster_column_fails_loud(self):
+        bad = os.path.join(self._tmp.name, "no_cluster.csv")
+        write_tsv(bad, "barcode,Predicted cell type\nAAAC-1,T cell\n")
+        with self.assertRaises(SystemExit) as cm:
+            scrna_corr.read_cluster_map(bad, ["AAAC-1"])
+        self.assertIn("no recognized cluster column", str(cm.exception))
+
+    def test_duplicate_barcodes_fail_loud(self):
+        dup = os.path.join(self._tmp.name, "dup.csv")
+        write_tsv(dup, "barcode,cluster\nAAAC-1,c0\nAAAC-1,c1\n")
+        with self.assertRaises(SystemExit) as cm:
+            scrna_corr.read_cluster_map(dup, ["AAAC-1"])
+        self.assertIn("duplicate barcode", str(cm.exception))
+
+    def test_stripped_barcode_collision_fails_loud(self):
+        dup = os.path.join(self._tmp.name, "collide.csv")
+        write_tsv(dup, "barcode,cluster\nAAAC,c0\nAAAC-1,c1\n")
+        with self.assertRaises(SystemExit) as cm:
+            scrna_corr.read_cluster_map(dup, ["AAAC"])
+        self.assertIn("collide", str(cm.exception))
 
     def test_bad_header_fails_loud(self):
         bad = os.path.join(self._tmp.name, "bad.tsv")

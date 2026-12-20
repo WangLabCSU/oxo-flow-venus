@@ -113,6 +113,7 @@ featureCounts \
 [[rules]]
 name = "merge_counts"
 description = "Merge per-sample featureCounts into cohort matrix"
+input = ["{config.venus_tools}/merge_counts.py"]
 expand_inputs = [{ pattern = "rna/counts/{sample}.featurecounts.txt", variables = { sample = "config.samples_bulkRNA" } }]
 output = ["rna/counts/cohort.gene_counts.txt"]
 # Keep: cohort matrix consumed by downstream analyses outside the workflow.
@@ -122,9 +123,10 @@ memory = "8G"
 environment = { pixi = "envs/report/pixi.toml" }
 when = "len(config.samples_bulkRNA) > 0"
 shell = """
+set -- {input}; shift; \
 mkdir -p rna/counts logs && \
 python {config.venus_tools}/merge_counts.py \
-    --inputs {input} \
+    --inputs "$@" \
     --gtf {config.gencode_gtf} \
     --output {output} \
     2> logs/merge_counts.log
@@ -134,6 +136,7 @@ python {config.venus_tools}/merge_counts.py \
 [[rules]]
 name = "rna_qc_summary"
 description = "Summarize per-sample STAR alignment metrics"
+input = ["{config.venus_tools}/summarize_star_logs.py"]
 expand_inputs = [{ pattern = "rna/star/{sample}/{sample}.Log.final.out", variables = { sample = "config.samples_bulkRNA" } }]
 output = ["rna/qc/rna_qc_summary.tsv"]
 # Keep: report-facing QC table (cohort_tables + clinical_report).
@@ -144,9 +147,10 @@ memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
 when = "len(config.samples_bulkRNA) > 0"
 shell = """
+set -- {input}; shift; \
 mkdir -p rna/qc logs && \
 python {config.venus_tools}/summarize_star_logs.py \
-    --logs {input} \
+    --logs "$@" \
     --output {output} \
     2> {log}
 """
@@ -157,7 +161,7 @@ python {config.venus_tools}/summarize_star_logs.py \
 [[rules]]
 name = "rna_qc_summary_none"
 description = "Write header-only STAR QC summary (no bulk RNA samples)"
-input = []
+input = ["{config.venus_tools}/summarize_star_logs.py"]
 output = ["rna/qc/rna_qc_summary.tsv"]
 protected_output = ["rna/qc/rna_qc_summary.tsv"]
 log = "logs/rna_qc_summary.log"
@@ -215,6 +219,7 @@ python {config.venus_tools}/fusion_screen.py \
 [[rules]]
 name = "rna_fusion_cohort"
 description = "Concat per-sample fusion candidates into cohort table (panel hits first)"
+input = ["{config.venus_tools}/collect_fusion.py"]
 expand_inputs = [
     { pattern = "rna/fusion/{sample}.fusion_candidates.tsv", variables = { sample = "config.samples_bulkRNA" } },
 ]
@@ -226,9 +231,10 @@ memory = "4G"
 environment = { pixi = "envs/report/pixi.toml" }
 when = "len(config.samples_bulkRNA) > 0"
 shell = """
+set -- {input}; shift; \
 mkdir -p report logs && \
 python {config.venus_tools}/collect_fusion.py \
-    --inputs {input} \
+    --inputs "$@" \
     --output {output} \
     2> logs/collect_fusion.log
 """
@@ -238,7 +244,7 @@ python {config.venus_tools}/collect_fusion.py \
 [[rules]]
 name = "rna_fusion_cohort_none"
 description = "Write header-only fusion screening cohort table (no bulk RNA samples)"
-input = []
+input = ["{config.venus_tools}/collect_fusion.py"]
 output = ["report/fusion_screen_cohort.tsv"]
 protected_output = ["report/fusion_screen_cohort.tsv"]
 threads = 2

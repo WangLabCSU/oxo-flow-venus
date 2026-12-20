@@ -90,9 +90,9 @@ patterns, expands wildcards, and deletes only what is not protected.
   no realignment). The per-pair `.filteringStats.tsv` (audit record of the
   filtering step) is protected with them.
 - **Manta scored calls** (`manta/{pair_id}/results/variants/somaticSV.vcf.gz`
-  + `.tbi` paired, `candidateSV.vcf.gz` + `.tbi` tumor-only): the full scored
-  somatic set behind the PASS-only delivery VCF, and the unfiltered candidate
-  superset. Manta re-runs consume the surviving bqsr BAMs directly.
+  + `.tbi` paired, `tumorSV.vcf.gz` + `.tbi` tumor-only): the full scored
+  somatic set behind the PASS-only delivery VCF, and the unscored tumorSV
+  candidate set. Manta re-runs consume the surviving bqsr BAMs directly.
 - **Report** (`report/`): clinical report MD+HTML, methods section, per-pair
   TMB, MSI cohort table, scRNA metrics, cohort summary, signature counts +
   exposures.
@@ -165,8 +165,6 @@ HTMLs, STAR junction tables) as belt-and-braces.
 The engine only deletes *declared* rule outputs. These side products remain
 after a clean and must be removed manually if space is critical:
 
-- `align/{sample}/{sample}.markdup.bai` — created by Picard `--CREATE_INDEX`
-  (which replaces the `.bam` suffix) rather than declared as an output.
 - `manta/{pair_id}/workspace/`, `results/evidence/`, `results/stats/`, run
   metadata (`runWorkflow.py`, `*.config.pickle`, `workflow.*.log.txt`); paired
   runs also keep undeclared `results/variants/` VCFs beyond the protected one

@@ -26,7 +26,7 @@
 | ASCAT | ASCAT 3.2 + alleleCounter (paired only) | purity/ploidy fit per pair, `ascat/cohort_ascat.tsv` |
 | ecDNA | AmpliconSuite-pipeline (CNVkit seed intervals → AmpliconArchitect → AmpliconClassifier; tumor BAM only) | `ecdna/<pair>/` classification TSVs, `report/cohort_ecdna.tsv` |
 | Clinical interpretation | bcftools joins (gnomAD AF, ClinVar) + CIViC monthly dump tiering (AMP/ASCO/CAP via VICC mapping) + curated fusion/CNV panels + NMPA/CSCO therapy context; optional OncoKB API (token) | `report/clinical/<pair>.{snv_evidence,cnv_evidence,sv_evidence,biomarkers,therapies}.tsv`, `report/clinical_cohort.tsv` |
-| SV | Manta (paired somatic + tumor-only candidates; `--exome` for WES) | `deliver/{pair}.sv.vcf.gz` (PASS, paired) or `deliver/{pair}.sv.candidate.vcf.gz` (unscored, tumor-only) |
+| SV | Manta (paired somatic + tumor-only candidates; `--exome` for WES) | `deliver/{pair}.sv.vcf.gz` (PASS, paired) or `deliver/{pair}.sv.tumoronly.vcf.gz` (unscored tumorSV, tumor-only) |
 | MSI | MSIsensor-pro (paired only) | `deliver/{pair}.msi.tsv` |
 | Signatures | in-house SBS96 counter + NNLS vs COSMIC v3.1 | `report/signatures/{pair}.sbs96.counts.tsv`, `report/signatures/{pair}.exposures.tsv` |
 | Bulk RNA | 2-pass STAR, featureCounts | BAM, gene-count matrix, alignment metrics, fusion screening candidates |
@@ -36,8 +36,8 @@
 
 Analysis modes:
 - **Paired tumor–normal** (`pairs.tsv` with a control sample) — Mutect2 tumor/normal, CNVkit `--normal`.
-- **Tumor-only** (empty control column) — Mutect2 without `-normal`, CNVkit with a prebuilt normal `.cnn` reference. Gating is per-pair via `when = "wildcard.control != ''"`, so a single cohort may mix both modes. Tumor-only calls still consume the germline resource AND the configured PoN (`config.pon`, default the bundled 1000G panel — override with a cohort PoN via `--arg pon=...` once ≥10 normals are available); declare any PoN used in the methods report.
-- **Tumor-only cohort** (every pair has an empty control) — set `--arg tumor_only=true`. The paired-only cohort rules then redirect to header-only tumor-only companions sharing their output paths: `ascat_cohort` → `ascat_cohort_tumoronly`, `msi_cohort` → `msi_cohort_tumoronly` (ASCAT and MSIsensor-pro are paired-only analyses; the report renders their sections with explicit "not run" statements rather than empty tables). Without the flag the cohort rules fail on unproducible per-pair inputs (ascat_paired / msi_paired are never instantiated). The clinical module self-gates the same way per pair: `clinical_sv_fusions_{paired,tumoronly}` and `clinical_biomarkers_{paired,tumoronly}` consume the scored or candidate SV delivery respectively, and the interpretation labels every tumor-only call "putative somatic" with MSI marked not_run.
+- **Tumor-only** (empty control column) — Mutect2 without `-normal`, CNVkit with a prebuilt normal `.cnn` reference. Gating is per-pair via `when = "wildcard.control != ''"`, but cohort aggregations assume a **homogeneous** cohort: all pairs paired or all tumor-only (mixed cohorts are unsupported — see the caveat below). Tumor-only calls still consume the germline resource AND the configured PoN (`config.pon`, default the bundled 1000G panel — override with a cohort PoN via `--arg pon=...` once ≥10 normals are available); the report's germline/TMB provenance states the configured PoN.
+- **Tumor-only cohort** (every pair has an empty control) — set `--arg tumor_only=true`. The paired-only cohort rules then redirect to header-only tumor-only companions sharing their output paths: `ascat_cohort` → `ascat_cohort_tumoronly`, `msi_cohort` → `msi_cohort_tumoronly` (ASCAT and MSIsensor-pro are paired-only analyses; the report renders their sections with explicit "not run" statements rather than empty tables). Without the flag the cohort rules fail on unproducible per-pair inputs (ascat_paired / msi_paired are never instantiated). The clinical module self-gates the same way per pair: `clinical_sv_fusions_{paired,tumoronly}` and `clinical_biomarkers_{paired,tumoronly}` consume the scored somaticSV or unscored tumorSV delivery respectively, and the interpretation labels every tumor-only call "putative somatic" with MSI marked not_run.
 - **Mixed cohort caveat** — some pairs with a control, some without: per-pair rules self-gate via `wildcard.control`, but the cohort aggregations (`ascat_cohort`, `msi_cohort`) fan out over `config.pairs_list` and still reference the unproducible per-pair inputs of the tumor-only pairs. There is no injected list of paired-only pairs to expand over (engine limitation), so a mixed cohort currently requires running the paired and tumor-only chains as separate cohorts or waiting on engine support for paired-only pair lists.
 - **WGS vs WES/panel** — set `target_bed` to the capture intervals for WES/panel, plus `mutect_target_args`, `cnv_method`, `cnv_targets_args`, `sv_exome_args`, and `tmb_target_args` per the checklist below; leave empty for WGS.
 
@@ -262,13 +262,13 @@ WGS is the default; a WES/panel run needs these config keys set:
 | Key | Purpose |
 |---|---|
 | `target_bed` | capture intervals — the documented anchor for the interval set; tools receive it via the `*_args` fragments below |
-| `mutect_target_args` | e.g. `-L /path/regions.bed` — restricts Mutect2 to the capture targets |
+| `mutect_target_args` | e.g. `-L /path/regions.bed` — restricts Mutect2 to the capture targets. Mutect2 always adds `--interval-set-rule INTERSECTION` so the per-chromosome scatter interval is intersected with this `-L` set (GATK's default UNION would call the entire chromosome); do not put another `--interval-set-rule` in this fragment |
 | `cnv_method` | `hybrid` for WES/panel capture (default `wgs`) |
 | `cnv_targets_args` | e.g. `--targets /path/regions.bed` for CNVkit |
 | `cnv_annotate_args` | optional, paired mode (reference-building) only: e.g. `--annotate /path/gene.bed` so the built reference `.cnn` and downstream `.cnr/.cns` carry gene names (default "" = gene column "-"). In tumor-only mode batch rejects it (cnvkit ≥0.9 flag conflict) — annotate the reference `.cnn` itself with `scripts/annotate_cnv_reference.py` instead |
 | `sv_exome_args` | set `--exome` so Manta's off-target depth filters keep real WES events |
-| `tmb_target_args` | e.g. `--target-bed /path/regions.bed` so `all_somatic_mut_per_mb` uses merged capture Mb (the clinical `tmb_mut_per_mb` uses coding Mb for both WGS and WES) |
-| `msi_coverage` | `20` for WES depth floors — capture-restricted MSI is NOT supported (msisensor-pro has no BED flag) |
+| `tmb_target_args` | e.g. `--target-bed /path/regions.bed` so `all_somatic_mut_per_mb` uses merged capture Mb and `tmb_mut_per_mb` uses the GTF CDS union intersected with the capture (never the whole capture); with no `target_bed` (WGS) coding Mb is the GTF CDS union |
+| `msi_coverage` | `20` for WES depth floors — capture-restricted MSI is NOT supported (msisensor-pro has no BED flag). When `target_bed` is set, the raw-MSI fallback uses the WES 15% cutoff; WGS uses 3.5% |
 
 ### Operating on a run workdir (vendored workflow copy)
 
@@ -445,21 +445,21 @@ oxo-flow run --arg target_bed=/data/exome.bed \
 ```
 
 Note: `run_bqsr=false` is supported via the companion rule `bqsr_passthrough`
-(rules/align.oxoflow), which publishes the un-recalibrated markdup BAM (and
-its index) under the same `bqsr/{sample}/` paths every downstream caller
-consumes — the somatic chain stays fully producible, just without
-recalibration (`{sample}.recal.table` then holds a placeholder noting that
-no model was fit).
+(rules/align.oxoflow), which publishes the un-recalibrated markdup BAM and
+its declared Picard `.markdup.bai` index under the same `bqsr/{sample}/`
+paths every downstream caller consumes — the somatic chain stays fully
+producible, just without recalibration (`{sample}.recal.table` then holds a
+placeholder noting that no model was fit). There is no samtools fallback.
 
 ## Outputs of note
 
 - `deliver/{pair_id}.somatic.pass.vcf.gz` — PASS somatic variants (unannotated)
 - `deliver/{pair_id}.somatic.pass.vep.vcf.gz` — VEP-annotated VCF
 - `deliver/{pair_id}.maf` — MAF (2.4.1 subset) for downstream TMB/mutational-signature tools
-- `deliver/{pair_id}.sv.vcf.gz` — Manta somatic SVs filtered to PASS (paired); `deliver/{pair_id}.sv.candidate.vcf.gz` — unscored candidates (tumor-only)
+- `deliver/{pair_id}.sv.vcf.gz` — Manta somatic SVs filtered to PASS (paired); `deliver/{pair_id}.sv.tumoronly.vcf.gz` — unscored tumorSV candidates with PR/SR support (tumor-only)
 - `deliver/{pair_id}.msi.tsv` — MSIsensor-pro MSI score (paired runs only; tumor-only MSI needs a panel-of-normals baseline)
 - `report/signatures/{pair_id}.sbs96.counts.tsv` / `.exposures.tsv` — SBS96 channel counts and NNLS-fitted COSMIC v3.1 exposures (with cosine similarity in the run log)
-- `report/tmb/{pair_id}.tmb.tsv` — TMB under two conventions: `tmb_mut_per_mb` (coding non-silent per coding Mb — clinical, ≥10 mut/Mb cutoff) and `all_somatic_mut_per_mb` (all PASS per target Mb — WGS literature convention)
+- `report/tmb/{pair_id}.tmb.tsv` — TMB under two conventions: `tmb_mut_per_mb` (coding non-silent per coding Mb — clinical; FDA label ≥13 mut/Mb since 2026-10-16, with 10–<13 legacy context) and `all_somatic_mut_per_mb` (all PASS per target Mb — WGS literature convention). Zero-variant pairs get an explicit zero-call row (0.000), not a missing row.
 - `report/venus_clinical_report.html` — cohort report; its methods section is generated from `rule_runs` in `.oxo-flow/checkpoint.json`, so it always describes the commands that actually executed
 - `qc/multiqc/multiqc_report.html`, `rna/qc/rna_qc_summary.tsv`, `report/scrna_metrics.tsv`
 - `qc/alignqc/wgs_alignqc_summary.tsv` — per-sample WGS mapping rate, duplicate rate, depth, ≥10x/20x fractions, insert-size median, sex check (screening-level; contamination explicitly not_assessed)

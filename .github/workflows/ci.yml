@@ -12,6 +12,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install oxo-flow engine (pinned release + SHA256)
+        run: |
+          curl -fsSL -o /tmp/oxo-flow.tar.gz \
+            https://github.com/Traitome/oxo-flow/releases/download/v0.36.1/oxo-flow-v0.36.1-x86_64-unknown-linux-gnu.tar.gz
+          echo "bd5bd067a211aea105c5c8ddb33ab4e17fa243f7a1b9669b13aed504775b158f  /tmp/oxo-flow.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/oxo-flow
+          tar -xzf /tmp/oxo-flow.tar.gz -C /tmp/oxo-flow
+          /tmp/oxo-flow/oxo-flow --version
+
       - name: Validate oxo-flow workflow TOML syntax
         run: |
           status=0
@@ -42,8 +51,26 @@ jobs:
               print(f"{path}: {len(rows)} rows OK")
           EOF
 
+      - name: Install R runtime for minimal R-script tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq r-base-core r-cran-matrix
+
       - name: Install optional test dependencies
         run: python3 -m pip install --quiet pandas numpy scipy pysam
 
-      - name: Run offline test suite
+      - name: Engine validate / lint / dry-run in a unique staging dir
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          cp -a venus.oxoflow rules scripts config resources envs "$stage"/
+          cd "$stage"
+          /tmp/oxo-flow/oxo-flow validate venus.oxoflow
+          /tmp/oxo-flow/oxo-flow lint venus.oxoflow
+          /tmp/oxo-flow/oxo-flow dry-run venus.oxoflow --samples first:1 --quiet \
+            > dry-run.log 2>&1
+          test -s dry-run.log
+          echo "engine validate/lint/dry-run OK in $stage"
+
+      - name: Run offline + executed rule-shell/R test suite
         run: python3 tests/run_all.py

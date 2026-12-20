@@ -24,6 +24,7 @@ input = [
     "{config.genome_fa}",
     "{config.genome_fai}",
     "resources/cosmic_v3.1_sbs96_grch38.txt",
+    "{config.venus_tools}/sbs96_fit.py",
 ]
 output = [
     "report/signatures/{pair_id}.sbs96.counts.tsv",

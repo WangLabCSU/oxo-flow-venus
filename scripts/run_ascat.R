@@ -154,6 +154,8 @@ purity_ploidy <- data.frame(
   ploidy = num(ascat.output$ploidy[1]),
   psi = num(ascat.output$psi[1]),
   aberrant_cell_fraction = num(ascat.output$aberrantcellfraction[1]),
+  # ASCAT's goodnessOfFit is reported as (1 - m/TheoretMaxdist) * 100
+  # (a 0-100 percentage; typical fits ~90-99), not a 0-1 fraction.
   goodness_of_fit = num(ascat.output$goodnessOfFit[1]),
   non_aberrant = in_list(ascat.output$nonaberrantarrays, tumourname),
   failed = in_list(ascat.output$failedarrays, tumourname),
