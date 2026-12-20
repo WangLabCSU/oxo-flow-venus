@@ -237,10 +237,16 @@ class TmbHelpers(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["Tumor_Sample_Barcode"], "T1")
             with open(maf, "w") as fh:
-                fh.write(header + "short-but-malformed\n")
+                # physical lines: 1 ## banner, 2 #version, 3 blank,
+                # 4 header, 5 valid row, 6 malformed row
+                fh.write("## banner\n#version 2.4.1\n\n" + header +
+                         "1\t10\t10\tA\tG\tT1\tSNP\tMissense_Mutation\n"
+                         "short-but-malformed\n")
             with self.assertRaises(SystemExit) as cm:
                 tmb_from_maf.read_maf(maf)
-            self.assertIn("malformed MAF row", str(cm.exception))
+            msg = str(cm.exception)
+            self.assertIn("malformed MAF row 6", msg)
+            self.assertIn("expected 8 columns, got 1", msg)
 
 
 def maf_text(rows):

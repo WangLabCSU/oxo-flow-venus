@@ -65,6 +65,12 @@ class MetadataManifest(unittest.TestCase):
         self.assertIn("--interval-set-rule INTERSECTION", venus)
         artifacts = (REPO / "docs" / "artifacts.md").read_text()
         self.assertIn("align/{sample}/{sample}.markdup.bai", artifacts)
+        c_row = next(line for line in artifacts.splitlines()
+                     if line.startswith("| **C — declared, deletable**"))
+        self.assertIn("align/{sample}/{sample}.markdup.bai", c_row)
+        self.assertIn("mosdepth.regions.bed.gz", c_row)
+        self.assertNotIn("only `align/{sample}/{sample}.markdup.bam`", c_row)
+        self.assertNotIn("only declared deletable class left", artifacts)
 
 
 class RuleStaticContracts(unittest.TestCase):

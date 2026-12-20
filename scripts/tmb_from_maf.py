@@ -169,25 +169,32 @@ MAF_REQUIRED = ("Chromosome", "Start_Position", "End_Position",
 
 def read_maf(path: str) -> list[dict[str, str]]:
     """Read a MAF; a missing/empty/malformed header fails loudly, while a
-    valid header with zero body rows returns [] (valid zero-variant sample)."""
+    valid header with zero body rows returns [] (valid zero-variant sample).
+    Diagnostic row numbers are physical file line numbers (comments and blank
+    lines are skipped for parsing but still counted)."""
     if not os.path.exists(path):
         raise SystemExit(f"[tmb] MAF does not exist: {path}")
     rows: list[dict[str, str]] = []
+    header: list[str] | None = None
     with _open_text(path) as fh:
-        lines = [ln for ln in fh if not ln.startswith("#")]
-    if not lines:
+        for lineno, line in enumerate(fh, 1):
+            if line.startswith("#") or not line.strip():
+                continue
+            if header is None:
+                header = line.rstrip("\n").split("\t")
+                missing = [c for c in MAF_REQUIRED if c not in header]
+                if missing:
+                    raise SystemExit(
+                        f"[tmb] MAF {path} missing required columns {missing}")
+                continue
+            f = line.rstrip("\n").split("\t")
+            if len(f) != len(header):
+                raise SystemExit(
+                    f"[tmb] malformed MAF row {lineno} in {path}: expected "
+                    f"{len(header)} columns, got {len(f)}")
+            rows.append(dict(zip(header, f)))
+    if header is None:
         raise SystemExit(f"[tmb] MAF {path} has no header line (empty file)")
-    header = lines[0].lstrip("#").rstrip("\n").split("\t")
-    missing = [c for c in MAF_REQUIRED if c not in header]
-    if missing:
-        raise SystemExit(f"[tmb] MAF {path} missing required columns {missing}")
-    for ln, line in enumerate(lines[1:], 2):
-        f = line.rstrip("\n").split("\t")
-        if len(f) != len(header):
-            raise SystemExit(
-                f"[tmb] malformed MAF row {ln} in {path}: expected "
-                f"{len(header)} columns, got {len(f)}")
-        rows.append(dict(zip(header, f)))
     return rows
 
 

@@ -43,7 +43,7 @@ EOF
 |---|---|---|---|
 | **A — protected** | Detection/measurement results, delivery artifacts, expensive report-facing products, archive-grade BAMs/matrices. Survive every clean. | `protected_output = [...]` | **693** (45%) |
 | **B — temporary scratch** | Fully regenerable intermediates, only feed downstream rules. Slated for automatic post-success deletion. | `temporary = true` | **840** (54%) |
-| **C — declared, deletable** | Intermediates without either marker. Deleted by `clean`, survive normal operation. | declared `output` only | **20** (1%) — only `align/{sample}/{sample}.markdup.bam` |
+| **C — declared, deletable** | Intermediates without either marker. Deleted by `clean`, survive normal operation. | declared `output` only | **20** (1%) in the historical CRC census, which predates later declared-unprotected outputs. Current rules add `align/{sample}/{sample}.markdup.bai` (×20), `qc/alignqc/{sample}.mosdepth.regions.bed.gz` (×20), `report/clinical/{pair_id}.gnomad.vcf.gz`, `report/clinical/{pair_id}.annotated.vcf.gz` (+ `.tbi`), and the declared-unprotected neoantigen/pVAC/HLA/MSI-frameshift intermediates listed in the per-rule tables below (those tables are authoritative; alignment alone is `align/{sample}/{sample}.markdup.bam` ×20 + `.markdup.bai` ×20 = 40 files). |
 | **D — undeclared leftovers** | Side products the engine never tracks. `clean` cannot see them. | not declared | logs + per-tool extras |
 
 ## What each strategy does to each class
@@ -98,7 +98,7 @@ chr-scattered pattern.
 | Rule (×n) | Output | Class | Notes |
 |---|---|---|---|
 | `bwa_mem2` ×20 | `align/{sample}/{sample}.sorted.bam` | B | hundreds of GB; the biggest single scratch class |
-| `mark_duplicates` ×20 | `align/{sample}/{sample}.markdup.bam` | C | regenerable from sorted.bam; **the only declared deletable class left** — its information is fully subsumed by the bqsr BAM |
+| `mark_duplicates` ×20 | `align/{sample}/{sample}.markdup.bam` | C | regenerable from sorted.bam; information is fully subsumed by the bqsr BAM |
 | `mark_duplicates` ×20 | `align/{sample}/{sample}.markdup.bai` | C | declared Picard `--CREATE_INDEX` output; consumed by `bqsr_passthrough` |
 | `mark_duplicates` | `align/{sample}/{sample}.dup_metrics.txt` | **A** | library QC measurement; feeds the protected MultiQC report |
 | `bqsr` ×20 | `bqsr/{sample}/{sample}.recal.table` / `.bqsr.bam` / `.bqsr.bai` | **A** | analysis-ready BAMs every caller consumes (Mutect2/Manta/ASCAT/CNVkit/MSIsensor) — TCGA-style archive layer; ~1 TB cohort-wide, protected so re-analysis never means realignment |
