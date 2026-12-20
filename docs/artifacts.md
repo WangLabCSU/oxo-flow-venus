@@ -18,8 +18,8 @@ the operator wrapper.
 | Bulk RNA | 10 samples |
 | Single-cell RNA | 10 samples |
 | Chromosome scatter | 24 units per pair (Mutect2) |
-| Completed rule instances | 561 at genesis, 772 now (live checkpoint) |
-| Declared output files | 1,553 (sum of output patterns × instances) |
+| Completed rule instances | 561 at genesis, 801 active instances of the 894-rule DAG (live checkpoint, 2026-12-20; `completed_rules` holds 802 records — one is a stale record for the removed rule `neoantigen_cohort_paired`) |
+| Declared output files | 2,087 (sum of output patterns × active instances, 2026-12-20) |
 | Paired vs tumor-only | all 10 pairs matched → every tumor-only rule = 0 instances |
 
 Reproduce the counts:
@@ -30,7 +30,7 @@ import tomllib, glob
 for f in sorted(glob.glob('rules/*.oxoflow')):
     d = tomllib.load(open(f, 'rb'))
     for r in d['rules']:
-        po, tmp = set(r.get('protected_output', [])), 'temporary' in r
+        po, tmp = set(r.get('protected_output', [])), r.get('temporary', False) is True
         for o in r.get('output', []):
             cls = 'A' if o in po else ('B' if tmp else 'C')
             print(f"{f} {r['name']:22} [{cls}] {o}")
@@ -41,9 +41,9 @@ EOF
 
 | Class | Meaning | Engine mechanism | Files (this cohort) |
 |---|---|---|---|
-| **A — protected** | Detection/measurement results, delivery artifacts, expensive report-facing products, archive-grade BAMs/matrices. Survive every clean. | `protected_output = [...]` | **693** (45%) |
-| **B — temporary scratch** | Fully regenerable intermediates, only feed downstream rules. Slated for automatic post-success deletion. | `temporary = true` | **840** (54%) |
-| **C — declared, deletable** | Intermediates without either marker. Deleted by `clean`, survive normal operation. | declared `output` only | **20** (1%) in the historical CRC census, which predates later declared-unprotected outputs. Current rules add `align/{sample}/{sample}.markdup.bai` (×20), `qc/alignqc/{sample}.mosdepth.regions.bed.gz` (×20), `report/clinical/{pair_id}.gnomad.vcf.gz`, `report/clinical/{pair_id}.annotated.vcf.gz` (+ `.tbi`), and the declared-unprotected neoantigen/pVAC/HLA/MSI-frameshift intermediates listed in the per-rule tables below (those tables are authoritative; alignment alone is `align/{sample}/{sample}.markdup.bam` ×20 + `.markdup.bai` ×20 = 40 files). |
+| **A — protected** | Detection/measurement results, delivery artifacts, expensive report-facing products, archive-grade BAMs/matrices. Survive every clean. | `protected_output = [...]` | **994** (47.6%) |
+| **B — temporary scratch** | Fully regenerable intermediates, only feed downstream rules. Slated for automatic post-success deletion. | `temporary = true` | **840** (40.2%) |
+| **C — declared, deletable** | Intermediates without either marker. Deleted by `clean`, survive normal operation. | declared `output` only | **253** (12.1%) — the 20-file figure of the historical 2026-10 CRC census, which predates later declared-unprotected outputs. Current rules add `align/{sample}/{sample}.markdup.bai` (×20), `qc/alignqc/{sample}.mosdepth.regions.bed.gz` (×20), `report/clinical/{pair_id}.gnomad.vcf.gz`, `report/clinical/{pair_id}.annotated.vcf.gz` (+ `.tbi`), and the declared-unprotected neoantigen/pVAC/HLA/MSI-frameshift intermediates listed in the per-rule tables below (those tables are authoritative; alignment alone is `align/{sample}/{sample}.markdup.bam` ×20 + `.markdup.bai` ×20 = 40 files). |
 | **D — undeclared leftovers** | Side products the engine never tracks. `clean` cannot see them. | not declared | logs + per-tool extras |
 
 ## What each strategy does to each class
@@ -69,7 +69,7 @@ Notes:
   *and all ancestors* (e.g. any `deliver/` VCF → full BWA-MEM2 realignment,
   days of compute). Treat the A column as load-bearing.
 - After any clean, `oxo-flow plan` reports cleaned rules as stale — expected.
-  The pre-clean invariant is `would run: 0 | skip: 561 | completed: 561`.
+  The pre-clean invariant is `would run: 0 | skip: 894 | completed: 802` (801 active instances up to date + 93 instances across 21 rules skipped by when-condition; checkpoint holds 802 completed records).
 - `logs/**`, `.oxo-flow/` (checkpoint + env manifests) and `backups/` are
   never touched by any engine strategy.
 
@@ -194,35 +194,38 @@ chr-scattered pattern.
 | `ampliconsuite` ×10 | `ecdna/{pair_id}/{pair_id}_{ecDNA_counts,gene_list,feature_basic_properties,amplicon_classification_profiles,result_table}.tsv` + `.suite_finished` | **A** | AmpliconClassifier products lifted from `<pair>_classification/`; the suite's internal CNVkit/AA intermediates stay D-class under their own `<pair>_*` dirs |
 | `ecdna_cohort` ×1 | `report/cohort_ecdna.tsv` + `report/ecdna_genes.tsv` | **A** | collected by `collect_ecdna.py` |
 
-### Neoantigen (`rules/neoantigen.oxoflow`, venus#31 — tumor_only == 'true' only)
+### Neoantigen (`rules/neoantigen.oxoflow`, venus#31 — paired and tumor_only twins)
 
 | Rule (×n) | Output | Class | Notes |
 |---|---|---|---|
-| `vep_reannotate_plugins` ×pairs | `neoantigen/{pair_id}/vep_plugins.vcf.gz` + `.tbi` | (undeclared-class: no marker) | plugin CSQ fields pVACtools requires; regenerable from the PASS VCF in minutes |
-| `hla_type_dna` ×DNA-samples | `hla/{sample}/hla.result.txt`, `hla/{sample}.alleles.tsv` | (undeclared-class) | SpecHLA typing; extract FASTQs under `hla/{sample}/` are D-class |
-| `gene_symbol_map` ×1 | `ref/gene_symbols.tsv` | (undeclared-class) | GTF-derived gene_id→symbol cache |
-| `pvacseq_run` ×pairs | `neoantigen/{pair_id}/filtered.tsv`, `alleles.txt` | (undeclared-class) | `run/` dir (MHC_Class_I predictions) is D-class scratch; carries the predictor-native immunogenicity score columns (PRIME/BigMHC_IM/BigMHC_EL/MixMHCpred) |
-| `neoantigen_report` ×pairs | `neoantigen/{pair_id}.{candidates.tsv,summary.tsv,report.md}` | (undeclared-class) | per-patient burden deliverables |
-| `pvacfuse_run_paired` ×pairs | `neoantigen/{pair_id}/{fuse.filtered.tsv,fuse.alleles.txt}` | (undeclared-class) | pVACfuse on Manta PASS SV via `manta_to_arriba.py`; `fuse_run/` scratch is D-class |
-| `pvacfuse_run_tumoronly` ×pairs | `neoantigen/{pair_id}/{fuse.candidate.filtered.tsv,fuse.alleles.txt}` | (undeclared-class) | complementary when-gate twin on tumorSV — distinct filename so unscored calls are never confused with PASS-scored ones |
-| `scrna_corroboration` ×pairs | `scrna_corr/{pair_id}.tsv` (protected) | (undeclared-class) | opt-in `run_scrna_corr`; per-gene %positive from the pair's filter_feature.h5ad (no malignant annotation — caveat in report text) |
-| `neoantigen_report_scrna` ×pairs | (same 3 paths as `neoantigen_report`) | (undeclared-class) | complementary when-gate twin adding `--scrna-corr`; exactly one of the two runs per pair |
-| `msi_frameshift_page` ×1 | `report/msi_frameshift_cohort.{tsv,md}` | (undeclared-class) | MSI-H × frameshift join page; every missing cell is the explicit sentinel `not_available` (see `scripts/msi_frameshift_join.py`) |
-| `icb_linkage_page` ×1 | `report/icb_linkage_cohort.{tsv,md}` (protected) | (undeclared-class) | MSI/TMB × neoantigen burden × HLA-LOH cross-evidence page (burden counts from `report/neoantigen_cohort.tsv`); every unavailable side is `not_available` (see `scripts/icb_linkage.py`; rule lives in `rules/report.oxoflow`) |
+| `vep_reannotate_plugins` ×pairs | `neoantigen/{pair_id}/vep_plugins.vcf.gz` + `.tbi` | **C** | plugin CSQ fields pVACtools requires; regenerable from the PASS VCF in minutes |
+| `hla_type_dna` ×DNA-samples | `hla/{sample}/hla.result.txt`, `hla/{sample}.alleles.tsv` | **C** | SpecHLA typing; extract FASTQs under `hla/{sample}/` are D-class |
+| `gene_symbol_map` ×1 | `ref/gene_symbols.tsv` | **C** | GTF-derived gene_id→symbol cache |
+| `pvacseq_run` ×pairs (tumor_only) | `neoantigen/{pair_id}/{filtered.tsv,alleles.txt,filtered.class2.tsv,all_epitopes.tsv,all_epitopes.class2.tsv}` | **C** | `run/` dir (MHC_Class_I predictions) is D-class scratch; carries the predictor-native immunogenicity score columns (PRIME/BigMHC_IM/BigMHC_EL/MixMHCpred) |
+| `pvacseq_run_paired` ×pairs (paired) | same 5 paths as `pvacseq_run` | **C** | paired twin (`config.tumor_only != 'true' && wildcard.control != ''`); `run/` dir is D-class scratch |
+| `neoantigen_report` ×pairs (tumor_only) | `neoantigen/{pair_id}.{candidates.tsv,summary.tsv,report.md}` | **C** | per-patient burden deliverables |
+| `neoantigen_report_paired` ×pairs (paired) | same 3 paths as `neoantigen_report` | **C** | paired twin (`config.tumor_only != 'true' && config.run_scrna_corr != 'true'`) |
+| `pvacfuse_run_paired` ×pairs | `neoantigen/{pair_id}/{fuse.filtered.tsv,fuse.alleles.txt}` | **C** | pVACfuse on Manta PASS SV via `manta_to_arriba.py`; `fuse_run/` scratch is D-class |
+| `pvacfuse_run_tumoronly` ×pairs | `neoantigen/{pair_id}/{fuse.candidate.filtered.tsv,fuse.alleles.txt}` | **C** | complementary when-gate twin on tumorSV — distinct filename so unscored calls are never confused with PASS-scored ones |
+| `scrna_corroboration` ×pairs | `scrna_corr/{pair_id}.tsv` (protected) | **A** | opt-in `run_scrna_corr`; per-gene %positive from the pair's filter_feature.h5ad (no malignant annotation — caveat in report text) |
+| `neoantigen_report_scrna` ×pairs (tumor_only) | (same 3 paths as `neoantigen_report`) | **C** | complementary when-gate twin adding `--scrna-corr`; exactly one of the two runs per pair |
+| `neoantigen_report_scrna_paired` ×pairs (paired) | (same 3 paths as `neoantigen_report`) | **C** | paired twin of `neoantigen_report_scrna` |
+| `msi_frameshift_page` ×1 | `report/msi_frameshift_cohort.{tsv,md}` | **C** | MSI-H × frameshift join page; every missing cell is the explicit sentinel `not_available` (see `scripts/msi_frameshift_join.py`) |
+| `icb_linkage_page` ×1 | `report/icb_linkage_cohort.{tsv,md}` (protected) | **A** | MSI/TMB × neoantigen burden × HLA-LOH cross-evidence page (burden counts from `report/neoantigen_cohort.tsv`); every unavailable side is `not_available` (see `scripts/icb_linkage.py`; rule lives in `rules/report.oxoflow`) |
 
 ### HLA QC (`rules/hla_qc.oxoflow`, venus#31 P1 items 3+4)
 
 | Rule (×n) | Output | Class | Notes |
 |---|---|---|---|
-| `hla_type_rna` ×RNA-samples | `hla_rna/{sample}/{sample}.genotype.json` + `logs/{extract,genotype}.log` | (undeclared-class) | opt-in `run_hla_rna`; arcasHLA extract+genotype from the STAR BAM |
-| `hla_dna_rna_qc` ×pairs | `hla_qc/{pair_id}.consistency.tsv` (protected) | (undeclared-class) | SpecHLA-vs-arcasHLA 2-field consistency; fires only for pairs with both layers (expand_inputs self-gating) |
-| `hla_loh` ×pairs | `hla_loh/{pair_id}.loh.tsv` (protected) | (undeclared-class) | opt-in `run_hla_loh` + paired-only; spechla-loh with ASCAT purity/ploidy (DASH has no bioconda/PyPI package — see docs/method-rationale.md) |
+| `hla_type_rna` ×RNA-samples | `hla_rna/{sample}/{sample}.genotype.json` + `logs/{extract,genotype}.log` | **C** | opt-in `run_hla_rna`; arcasHLA extract+genotype from the STAR BAM |
+| `hla_dna_rna_qc` ×pairs | `hla_qc/{pair_id}.consistency.tsv` (protected) | **A** | SpecHLA-vs-arcasHLA 2-field consistency; fires only for pairs with both layers (expand_inputs self-gating) |
+| `hla_loh` ×pairs | `hla_loh/{pair_id}.loh.tsv` (protected) | **A** | opt-in `run_hla_loh` + paired-only; spechla-loh with ASCAT purity/ploidy (DASH has no bioconda/PyPI package — see docs/method-rationale.md) |
 
 ### TCR (`rules/tcr.oxoflow`, venus#31 P1 item 2)
 
 | Rule (×n) | Output | Class | Notes |
 |---|---|---|---|
-| `tcr_from_rna` ×RNA-samples | `tcr/{sample}.tcrb.clonotypes.tsv` + `tcr/{sample}/trust_report.tsv` (both protected) | (undeclared-class) | opt-in `run_tcr`; TRUST4 on the STAR BAM, TCRbeta-clonotype filtered by `tcr_report.py` |
+| `tcr_from_rna` ×RNA-samples | `tcr/{sample}.tcrb.clonotypes.tsv` + `tcr/{sample}/trust_report.tsv` (both protected) | **A** | opt-in `run_tcr`; TRUST4 on the STAR BAM, TCRbeta-clonotype filtered by `tcr_report.py` |
 
 ### Reports & cohort tables (`rules/report.oxoflow`)
 
@@ -250,7 +253,7 @@ convention the evidence/biomarker/therapy tables are declared
 | Rule (×n) | Output | Class | Notes |
 |---|---|---|---|
 | `clinical_kb_prep` ×1 | `report/clinical/kb_versions.tsv` | **A** | KB provenance consumed by the report |
-| `clinical_snv_annotate` ×pairs | `report/clinical/{pair_id}.snv_evidence.tsv` (protected); `{pair_id}.annotated.vcf.gz`(+`.tbi`), `{pair_id}.gnomad.vcf.gz` | B | gnomAD/ClinVar joins + CIViC tiering; VCFs regenerable in minutes |
+| `clinical_snv_annotate` ×pairs | `report/clinical/{pair_id}.snv_evidence.tsv` (protected, **A**); `{pair_id}.annotated.vcf.gz`(+`.tbi`), `{pair_id}.gnomad.vcf.gz` (no marker, **C**) | A / C | gnomAD/ClinVar joins + CIViC tiering; the three VCF files are declared-unprotected (class C, 30 files of the 253) |
 | `clinical_oncokb` / `_skip` ×pairs | `report/clinical/{pair_id}.snv_evidence.onco.tsv` | B | token-gated, cohort-tumor-type-scoped OncoKB enrichment (+7 oncokb_* cols: level/treatment/mutation_effect/oncogenic/fda_level/tumor_type/data_version) or byte-copy passthrough |
 | `clinical_cnv_genes` ×pairs | `report/clinical/{pair_id}.cnv_evidence.tsv` | B | panel calls from call.cns + ecDNA cross-flag |
 | `clinical_sv_fusions_{paired,tumoronly}` ×pairs | `report/clinical/{pair_id}.sv_evidence.tsv` | B | complementary when-gates share the path |
@@ -273,7 +276,7 @@ convention the evidence/biomarker/therapy tables are declared
 | `scrna/count/{sample}/outs/analysis/QC_Cluster.h5ad`, `outs/singlecell.csv` | dnbc4tools per-cell results (terminal, not consumed by `scrna_qc_cluster`) | 20 |
 | `msi/{pair_id}_dis` (~1.1 GB each ≈ 11 GB cohort-wide) | msisensor-pro per-pair distributions (`-o msi/{pair_id}` prefix) — the only deletable MSI leftover | 10 |
 | `msi/{pair_id}_all` (~20 MB), `{pair_id}_unstable` (114 B) | msisensor-pro side products — never-tracked but **protected** (see MSI module table) | 10 each |
-| `logs/**` | every rule | ~560 |
+| `logs/**` | every rule | 559 top-level files + 14 per-rule subdirs (270 entries; 829 files recursively, 2026-12-20) |
 | `backups/cleanup-*.tar.gz` | `clean_intermediates.sh --apply` | per invocation |
 | `.oxo-flow/` | engine state (checkpoint, env manifests) | — engine-internal, never delete |
 
@@ -290,14 +293,17 @@ convention the evidence/biomarker/therapy tables are declared
 ## Coverage statement
 
 The census tables above were generated when the repo had 13 rule files
-(40 rules); the manifest now holds **18 `rules/*.oxoflow` files (90 rules)**
+(40 rules); the manifest now holds **18 `rules/*.oxoflow` files (96 rules)**
 after the ecDNA/clinical/neoantigen/hla_qc/tcr/N13/heavy-module-gate additions
 — those module tables are included above, but the 561-instance / 1,553-file cohort census predates
 (`2026-10` ground truth). The live CRC checkpoint (`.oxo-flow/checkpoint.json`)
-now reports **772 completed rule instances (DAG size 834)**, so treat the live
-checkpoint — not the table above — as authoritative for current counts. The
+now reports **802 completed `completed_rules` records (DAG size 894)**; one
+record is a stale entry for the removed rule `neoantigen_cohort_paired`, so
+**801 active instances** is the current count (the classification table above,
+A 994 / B 840 / C 253 = 2,087, is computed on those 801 active instances).
+Treat the live checkpoint — not the historical table — as authoritative for current counts. The
 per-instance counts for the newer modules depend
-on cohort mode (neoantigen rules instantiate only with `tumor_only=true`;
+on cohort mode (neoantigen paired/tumor-only twins instantiate by `tumor_only`;
 tcr/hla_qc rules are opt-in via `run_tcr`/`run_hla_rna`/`run_hla_loh`).
 If a rule is added, regenerate the census with the snippet at the top
 and extend the matching module table.
