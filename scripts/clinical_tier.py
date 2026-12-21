@@ -22,7 +22,13 @@ are matched by their `Allele` subfield (single-ALT records keep the legacy
 first-entry fallback), FORMAT/AF and FORMAT/AD (Number=R) plus INFO/AF
 (gnomAD, Number=A) are remapped per ALT, and coordinate matching uses that
 ALT allele — so every ALT is tiered from its own consequence and allele
-fraction.
+fraction. ClinVar `ID`/`INFO/CLNSIG` added by `bcftools annotate` are
+record-level (a ClinVar record matching one ALT annotates the whole
+multiallelic record), so on multi-ALT records the record ID is not used as a
+CIViC bridge and `CLNSIG` is dropped unless the INFO header declares it
+allele-specific (`Number=A`/`R` with the exact per-allele length) — fail
+closed, never copy another ALT's ClinVar evidence or tier onto an unmatched
+ALT. Single-ALT records keep the legacy record-level ClinVar attribution.
 Match precedence: (1) exact protein key, (2) ClinVar VariationID bridge,
 (3) GRCh38 coordinate equality, (4) AA-interval overlap for in-frame
 indels/delins/dups (issue #30): query HGVSp and CIViC variant names /
@@ -448,6 +454,53 @@ def ad_vaf(ad, alt_index, n_alts):
     return (alt_count / total) if total > 0 else None
 
 
+def clinvar_id_for_alt(rec, n_alts):
+    """Return the ClinVar variation ID attributable to the record/ALT.
+
+    ``bcftools annotate -c ID`` writes the ID at record level; on a
+    multiallelic record a ClinVar entry matching one ALT annotates the whole
+    record, so the ID cannot be attributed to a specific ALT without guessing.
+    Only single-ALT records keep the legacy ClinVar ID bridge."""
+    if n_alts != 1 or not rec.id:
+        return ""
+    return str(rec.id)
+
+
+def clinvar_sig_for_alt(rec, alt_index, n_alts, info_number):
+    """Return CLNSIG attributable to one ALT (fail closed on multiallelic).
+
+    Single-ALT records keep the legacy record-level value. For multi-ALT
+    records only an explicitly allele-specific INFO vector (Number=A or R with
+    the exact expected length) is mapped per ALT; record-level (Number=. or 1)
+    values are dropped rather than copied onto every ALT.
+    """
+    raw = rec.info.get("CLNSIG")
+    if raw is None:
+        return ""
+    if n_alts == 1:
+        # pysam returns a scalar str for Number=1 String INFO and a tuple for
+        # Number=.; join tuples with ';' rather than iterating characters
+        # ("Pathogenic" -> "P;a;t;h;o;g;e;n;i;c", audit M1).
+        if isinstance(raw, str):
+            return raw
+        return ";".join(raw) if raw else ""
+    number = str(info_number or "").upper()
+    values = list(raw) if isinstance(raw, (list, tuple)) else [raw]
+    if number == "A" and len(values) == n_alts:
+        value = values[alt_index]
+    elif number == "R" and len(values) == n_alts + 1:
+        value = values[alt_index + 1]
+    else:
+        return ""
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        value = ";".join(str(v) for v in value if v is not None and str(v) != ".")
+    else:
+        value = str(value)
+    return "" if value in ("", ".") else value
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--vcf", required=True)
@@ -483,6 +536,12 @@ def main():
     else:
         sample = _samples[0] if _samples else ""
 
+    clinvar_info = vcf.header.info.get("CLNSIG")
+    clnsig_number = (
+        ""
+        if clinvar_info is None or getattr(clinvar_info, "number", None) is None
+        else str(clinvar_info.number)
+    )
     rows = []
     for rec in vcf.fetch():
         csq_raw = rec.info.get("CSQ")
@@ -495,13 +554,10 @@ def main():
         n_alts = len(alts)
         smp = rec.samples.get(sample, {}) if sample else {}
         dp = int(smp["DP"]) if smp.get("DP") else ""
-        clinvar_id = str(rec.id) if rec.id else ""
-        # pysam returns a scalar str for single-value String INFO fields
-        # (ClinVar's CLNSIG has Number=.) — joining that char-by-char corrupts
-        # the value ("Pathogenic" -> "P;a;t;h;o;g;e;n;i;c") and silently breaks
-        # the germline screen downstream (audit M1).
-        _sig = rec.info.get("CLNSIG")
-        clinvar_sig = _sig if isinstance(_sig, str) else (";".join(_sig) if _sig else "")
+        # Record-level ClinVar ID/CLNSIG from bcftools annotate cannot be
+        # attributed to a specific ALT on a multiallelic record; fail closed
+        # (single-ALT records keep the legacy record-level behaviour).
+        clinvar_id = clinvar_id_for_alt(rec, n_alts)
         gaf_raw = rec.info.get("AF")
 
         for alt_index, alt in enumerate(alts):
@@ -514,6 +570,7 @@ def main():
             gene = c.get("SYMBOL", "")
             hgvsp_raw = c.get("HGVSp", "")
             hgvsp = norm_hgvsp_core(hgvsp_raw)
+            clinvar_sig = clinvar_sig_for_alt(rec, alt_index, n_alts, clnsig_number)
             vaf = None
             af = allele_value(smp.get("AF"), alt_index, n_alts)
             if af is not None:
