@@ -552,12 +552,23 @@ class MultiallelicRegression(unittest.TestCase):
                 detail,
             )
 
-    def test_multiallelic_allele_specific_clnsig_supported(self):
-        header = [
+    def _clnsig_header(self, number):
+        return [
             h if not h.startswith("##INFO=<ID=CLNSIG")
-            else '##INFO=<ID=CLNSIG,Number=A,Type=String,Description="ClinVar per ALT">'
+            else f'##INFO=<ID=CLNSIG,Number={number},Type=String,Description="ClinVar per allele">'
             for h in self.VCF_HEADER
         ]
+
+    def _single_alt_clinvar_rec(self, clnsig):
+        return (
+            "chr7\t200\t16609\tG\tA\t100\tPASS\t"
+            "CSQ=A|EGFR|missense_variant|ENSP:p.Leu858Arg;"
+            f"AF=0.0001;CLNSIG={clnsig}\t"
+            "GT:AD:DP:AF\t0/1:70,30:100:0.30"
+        )
+
+    def test_multiallelic_allele_specific_clnsig_supported(self):
+        header = self._clnsig_header("A")
         base = (
             "chr7\t200\t16609\tG\tA,T\t100\tPASS\t"
             "CSQ=A|EGFR|missense_variant|ENSP:p.Leu858Arg,"
@@ -596,6 +607,80 @@ class MultiallelicRegression(unittest.TestCase):
                 self.assertEqual(a["gnomad_af"], "0.0001")
                 self.assertEqual(t["gnomad_af"], "0.0002")
 
+    def test_multiallelic_number_r_clnsig_supported(self):
+        header = self._clnsig_header("R")
+        base = (
+            "chr7\t200\t16609\tG\tA,T\t100\tPASS\t"
+            "CSQ=A|EGFR|missense_variant|ENSP:p.Leu858Arg,"
+            "T|TP53|missense_variant|ENSP:p.Arg175Pro;"
+            "AF=0.0001,0.0002;CLNSIG={clnsig}\t"
+            "GT:AD:DP:AF\t1/2:50,20,30:100:0.20,0.30"
+        )
+        for clnsig, expected_a, expected_t in (
+            (".,Pathogenic,Likely_pathogenic", "Pathogenic", "Likely_pathogenic"),
+            ("Pathogenic,.,Benign", "", "Benign"),
+            # Number=R on 2 ALTs needs REF + 2 ALTs = 3 values: fail closed.
+            (".,Pathogenic", "", ""),
+            ("Pathogenic,.,", "", ""),
+        ):
+            with self.subTest(clnsig=clnsig), tempfile.TemporaryDirectory() as tmp:
+                rows = self._run(
+                    tmp, [base.format(clnsig=clnsig)],
+                    variant_rows=self.CLINVAR_VARIANTS,
+                    evidence_rows=self.CLINVAR_EVIDENCE, header_lines=header,
+                )
+                self.assertEqual(len(rows), 2)
+                by_alt = {r["alt"]: r for r in rows}
+                a, t = by_alt["A"], by_alt["T"]
+                self.assertEqual(a["clinvar_id"], "")
+                self.assertEqual(t["clinvar_id"], "")
+                self.assertEqual(a["clinvar_sig"], expected_a)
+                self.assertEqual(t["clinvar_sig"], expected_t)
+                self.assertEqual(a["civic_variant"], "L858R")
+                self.assertEqual(a["amp_tier"], "I")
+                self.assertEqual(t["civic_variant"], "")
+                self.assertEqual(t["amp_tier"], "III")
+
+    def test_single_alt_vector_clnsig_supported(self):
+        zero_screen = (
+            "germline screen: 0 pathogenic + 0 likely pathogenic + "
+            "0 conflicting (excluded) ClinVar significance + "
+            "0 gnomAD_AF>0.001 of 1 coding rows"
+        )
+        one_screen = (
+            "germline screen: 1 pathogenic + 0 likely pathogenic + "
+            "0 conflicting (excluded) ClinVar significance + "
+            "0 gnomAD_AF>0.001 of 1 coding rows"
+        )
+        cases = [
+            # Number=R carries (REF, ALT); only the ALT value may be used.
+            ("R", ".,Pathogenic", "Pathogenic", one_screen),
+            ("R", "Pathogenic,.", "", zero_screen),
+            ("R", "Pathogenic,Benign", "Benign", zero_screen),
+            ("R", "Pathogenic", "", zero_screen),       # needs 2 values
+            ("A", "Pathogenic", "Pathogenic", one_screen),
+            ("A", ".,Pathogenic", "", zero_screen),     # len 2 != 1 ALT
+            ("A", "Pathogenic,Benign", "", zero_screen),
+            ("A", ".", "", zero_screen),
+        ]
+        for number, clnsig, expected_sig, expected_screen in cases:
+            with self.subTest(number=number, clnsig=clnsig), \
+                    tempfile.TemporaryDirectory() as tmp:
+                rows = self._run(
+                    tmp, [self._single_alt_clinvar_rec(clnsig)],
+                    variant_rows=self.CLINVAR_VARIANTS,
+                    evidence_rows=self.CLINVAR_EVIDENCE,
+                    header_lines=self._clnsig_header(number),
+                )
+                self.assertEqual(len(rows), 1)
+                row = rows[0]
+                self.assertEqual(row["clinvar_sig"], expected_sig)
+                self.assertEqual(row["civic_variant"], "L858R")
+                self.assertEqual(row["amp_tier"], "I")
+                self.assertEqual(row["tier_basis"], "protein:EGFR:L858R")
+                detail = self._interpret_detail(tmp, os.path.join(tmp, "out.tsv"))
+                self.assertIn(expected_screen, detail)
+
     def test_single_alt_clinvar_record_keeps_legacy_attribution(self):
         rec = (
             "chr7\t200\t16609\tG\tA\t100\tPASS\t"
@@ -627,12 +712,34 @@ class MultiallelicRegression(unittest.TestCase):
         rec = types.SimpleNamespace(id="16609", info={"CLNSIG": ("Pathogenic", "Benign")})
         self.assertEqual(ct.clinvar_id_for_alt(rec, 1), "16609")
         self.assertEqual(ct.clinvar_id_for_alt(rec, 2), "")
+        # Multi-ALT record-level non-vector fails closed.
         self.assertEqual(ct.clinvar_sig_for_alt(rec, 0, 2, "."), "")
+        self.assertEqual(ct.clinvar_sig_for_alt(rec, 0, 2, "1"), "")
+        # Multi-ALT Number=A exact mapping.
+        self.assertEqual(ct.clinvar_sig_for_alt(rec, 0, 2, "A"), "Pathogenic")
         self.assertEqual(ct.clinvar_sig_for_alt(rec, 1, 2, "A"), "Benign")
-        self.assertEqual(ct.clinvar_sig_for_alt(rec, 1, 2, "R"), "")  # needs 3 values
-        self.assertEqual(ct.clinvar_sig_for_alt(rec, 0, 1, "A"), "Pathogenic;Benign")
+        # Multi-ALT Number=R exact mapping (REF + 2 ALTs = 3 values).
+        self.assertEqual(ct.clinvar_sig_for_alt(rec, 1, 2, "R"), "")
+        multi_r = types.SimpleNamespace(
+            id="16609", info={"CLNSIG": ("Pathogenic", ".", "Benign")})
+        self.assertEqual(ct.clinvar_sig_for_alt(multi_r, 0, 2, "R"), "")
+        self.assertEqual(ct.clinvar_sig_for_alt(multi_r, 1, 2, "R"), "Benign")
+        # Single-ALT explicit vectors: REF/missing never attributed to ALT.
+        self.assertEqual(ct.clinvar_sig_for_alt(rec, 0, 1, "A"), "")  # len 2 != 1
+        self.assertEqual(ct.clinvar_sig_for_alt(rec, 0, 1, "R"), "Benign")  # (REF, ALT)
+        single_r = types.SimpleNamespace(
+            id="16609", info={"CLNSIG": (".", "Pathogenic")})
+        self.assertEqual(ct.clinvar_sig_for_alt(single_r, 0, 1, "R"), "Pathogenic")
+        single_r_missing = types.SimpleNamespace(
+            id="16609", info={"CLNSIG": ("Pathogenic", ".")})
+        self.assertEqual(ct.clinvar_sig_for_alt(single_r_missing, 0, 1, "R"), "")
+        # Single-ALT non-vector keeps legacy record-level join.
+        self.assertEqual(ct.clinvar_sig_for_alt(rec, 0, 1, "."), "Pathogenic;Benign")
+        self.assertEqual(ct.clinvar_sig_for_alt(rec, 0, 1, "1"), "Pathogenic;Benign")
         scalar = types.SimpleNamespace(id=None, info={"CLNSIG": "Pathogenic"})
         self.assertEqual(ct.clinvar_sig_for_alt(scalar, 0, 1, "."), "Pathogenic")
+        self.assertEqual(ct.clinvar_sig_for_alt(scalar, 0, 1, "A"), "Pathogenic")
+        self.assertEqual(ct.clinvar_sig_for_alt(scalar, 0, 2, "A"), "")
 
     def test_multiallelic_clinvar_mutation_self_test(self):
         script = Path(__file__).resolve().parents[1] / "scripts" / "clinical_tier.py"
@@ -648,7 +755,18 @@ class MultiallelicRegression(unittest.TestCase):
         )
         self.assertNotEqual(mutated, source, "ID fail-closed mutation anchor missing")
         old_sig = (
-            '    if n_alts == 1:\n'
+            '    elif n_alts == 1:\n'
+            '        # pysam returns a scalar str for Number=1 String INFO and a tuple for\n'
+            "        # Number=.; join tuples with ';' rather than iterating characters\n"
+            '        # ("Pathogenic" -> "P;a;t;h;o;g;e;n;i;c", audit M1).\n'
+            '        if isinstance(raw, str):\n'
+            '            return raw\n'
+            '        return ";".join(raw) if raw else ""\n'
+            '    else:\n'
+            '        return ""\n'
+        )
+        new_sig = (
+            '    else:\n'
             '        # pysam returns a scalar str for Number=1 String INFO and a tuple for\n'
             "        # Number=.; join tuples with ';' rather than iterating characters\n"
             '        # ("Pathogenic" -> "P;a;t;h;o;g;e;n;i;c", audit M1).\n'
@@ -656,13 +774,9 @@ class MultiallelicRegression(unittest.TestCase):
             '            return raw\n'
             '        return ";".join(raw) if raw else ""\n'
         )
-        new_sig = (
-            '    if isinstance(raw, str):\n'
-            '        return raw\n'
-            '    return ";".join(raw) if raw else ""\n'
-        )
+        before_sig = mutated
         mutated = mutated.replace(old_sig, new_sig, 1)
-        self.assertNotEqual(mutated, source, "CLNSIG fail-closed mutation anchor missing")
+        self.assertNotEqual(mutated, before_sig, "CLNSIG fail-closed mutation anchor missing")
         with tempfile.TemporaryDirectory() as tmp:
             mut_dir = os.path.join(tmp, "mut")
             os.makedirs(mut_dir)
@@ -683,6 +797,50 @@ class MultiallelicRegression(unittest.TestCase):
             self.assertEqual(t["civic_variant"], "L858R")
             self.assertEqual(t["amp_tier"], "I")
             self.assertEqual(t["tier_basis"], "clinvar:16609")
+
+    def test_single_alt_vector_clnsig_mutation_self_test(self):
+        script = Path(__file__).resolve().parents[1] / "scripts" / "clinical_tier.py"
+        source = script.read_text()
+        anchor = '    number = str(info_number or "").upper()\n'
+        early_legacy = (
+            '    if n_alts == 1:\n'
+            '        if isinstance(raw, str):\n'
+            '            return raw\n'
+            '        return ";".join(raw) if raw else ""\n'
+        )
+        mutated = source.replace(anchor, early_legacy + anchor, 1)
+        self.assertNotEqual(mutated, source, "single-ALT vector mutation anchor missing")
+        with tempfile.TemporaryDirectory() as tmp:
+            mut_dir = os.path.join(tmp, "mut")
+            os.makedirs(mut_dir)
+            mut_script = os.path.join(mut_dir, "clinical_tier.py")
+            with open(mut_script, "w") as fh:
+                fh.write(mutated)
+            for clnsig, wrong_sig, expected_sig in (
+                ("Pathogenic,Benign", "Pathogenic;Benign", "Benign"),
+                ("Pathogenic,.", "Pathogenic;.", ""),
+            ):
+                with self.subTest(clnsig=clnsig), \
+                        tempfile.TemporaryDirectory() as run_tmp:
+                    rows = self._run(
+                        run_tmp, [self._single_alt_clinvar_rec(clnsig)],
+                        variant_rows=self.CLINVAR_VARIANTS,
+                        evidence_rows=self.CLINVAR_EVIDENCE,
+                        header_lines=self._clnsig_header("R"),
+                        script=mut_script,
+                    )
+                    self.assertEqual(len(rows), 1)
+                    row = rows[0]
+                    # Old precedence: single-ALT legacy join returns REF+ALT
+                    # or a missing entry and falsely counts pathogenic.
+                    self.assertEqual(row["clinvar_sig"], wrong_sig)
+                    detail = self._interpret_detail(
+                        run_tmp, os.path.join(run_tmp, "out.tsv"))
+                    self.assertIn("germline screen: 1 pathogenic", detail)
+                    with self.assertRaises(AssertionError):
+                        self.assertEqual(row["clinvar_sig"], expected_sig)
+                    with self.assertRaises(AssertionError):
+                        self.assertIn("germline screen: 0 pathogenic", detail)
 
     def test_helpers_alt_selection_and_number_a_remapping(self):
         raw = ("T|TP53|stop_gained|ENSP:p.Arg175Ter,"

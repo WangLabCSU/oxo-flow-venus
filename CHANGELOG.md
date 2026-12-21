@@ -97,14 +97,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Multiallelic ClinVar attribution in `scripts/clinical_tier.py` is now
   allele-aware and fail-closed: record-level `ID`/`INFO/CLNSIG` written by
   `bcftools annotate` is applied only to single-ALT records (never copied to
-  every ALT or used as a per-ALT CIViC bridge); multi-ALT records accept only
-  explicit allele-specific `INFO/CLNSIG` Number=A/R vectors. Prevents the
-  reproduced `G>A,T` case where a TP53 R175P ALT inherited an EGFR L858R
-  ClinVar/CIViC Tier I call and germline-screen count. Tests:
+  every ALT or used as a per-ALT CIViC bridge); explicit allele-specific
+  `INFO/CLNSIG` Number=A/R vectors are mapped per ALT by exact length for all
+  records, including single-ALT (Number=R carries REF and ALT; only the ALT
+  value is used), with wrong-length or missing (`.`) entries failing closed.
+  Prevents the reproduced `G>A,T` case where a TP53 R175P ALT inherited an
+  EGFR L858R ClinVar/CIViC Tier I call and germline-screen count, and the
+  single-ALT `Number=R` case where REF/missing values were joined into the ALT
+  significance. Tests:
   `tests/test_clinical_tier.py` (`test_multiallelic_record_level_clinvar_not_attributed`,
   `test_multiallelic_allele_specific_clnsig_supported`,
+  `test_multiallelic_number_r_clnsig_supported`,
+  `test_single_alt_vector_clnsig_supported`,
   `test_single_alt_clinvar_record_keeps_legacy_attribution`,
-  `test_multiallelic_clinvar_mutation_self_test`).
+  `test_clinvar_helpers_fail_closed`,
+  `test_multiallelic_clinvar_mutation_self_test`,
+  `test_single_alt_vector_clnsig_mutation_self_test`).
 - `scripts/str_context.py` `best_repeat` now requires the tandem-repeat run to
   overlap the indel interval instead of accepting any repeat in the ±15 bp
   window; adjacent homopolymers/repeats are no longer mis-annotated as STR

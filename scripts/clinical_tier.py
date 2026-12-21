@@ -22,13 +22,16 @@ are matched by their `Allele` subfield (single-ALT records keep the legacy
 first-entry fallback), FORMAT/AF and FORMAT/AD (Number=R) plus INFO/AF
 (gnomAD, Number=A) are remapped per ALT, and coordinate matching uses that
 ALT allele — so every ALT is tiered from its own consequence and allele
-fraction. ClinVar `ID`/`INFO/CLNSIG` added by `bcftools annotate` are
-record-level (a ClinVar record matching one ALT annotates the whole
-multiallelic record), so on multi-ALT records the record ID is not used as a
-CIViC bridge and `CLNSIG` is dropped unless the INFO header declares it
-allele-specific (`Number=A`/`R` with the exact per-allele length) — fail
-closed, never copy another ALT's ClinVar evidence or tier onto an unmatched
-ALT. Single-ALT records keep the legacy record-level ClinVar attribution.
+fraction. Explicit allele-specific ClinVar `INFO/CLNSIG` vectors (header
+`Number=A` or `R` with the exact expected length) are mapped per ALT for every
+record, including single-ALT records (`Number=R` carries REF and ALT; only the
+ALT value is used), with wrong-length or missing (`.`) entries failing closed.
+ClinVar `ID`/`INFO/CLNSIG` added by `bcftools annotate` are record-level
+(a ClinVar record matching one ALT annotates the whole multiallelic record), so
+record-level attribution applies only to single-ALT records: on multi-ALT
+records the record ID is not used as a CIViC bridge and non-vector `CLNSIG` is
+dropped — fail closed, never copy another ALT's ClinVar evidence or tier onto
+an unmatched ALT.
 Match precedence: (1) exact protein key, (2) ClinVar VariationID bridge,
 (3) GRCh38 coordinate equality, (4) AA-interval overlap for in-frame
 indels/delins/dups (issue #30): query HGVSp and CIViC variant names /
@@ -467,35 +470,50 @@ def clinvar_id_for_alt(rec, n_alts):
 
 
 def clinvar_sig_for_alt(rec, alt_index, n_alts, info_number):
-    """Return CLNSIG attributable to one ALT (fail closed on multiallelic).
+    """Return CLNSIG attributable to one ALT (allele-aware, fail closed).
 
-    Single-ALT records keep the legacy record-level value. For multi-ALT
-    records only an explicitly allele-specific INFO vector (Number=A or R with
-    the exact expected length) is mapped per ALT; record-level (Number=. or 1)
-    values are dropped rather than copied onto every ALT.
+    An explicitly allele-specific INFO vector (header Number=A or R with the
+    exact expected length) is mapped per ALT for every record, including
+    single-ALT records; Number=R carries REF then ALT, so only the ALT value is
+    used. Wrong-length or missing (.) vector entries fail closed. Only
+    non-vector record-level values on a single-ALT record use the legacy
+    fallback; record-level values on multi-ALT records are dropped rather than
+    copied onto every ALT.
     """
     raw = rec.info.get("CLNSIG")
     if raw is None:
         return ""
-    if n_alts == 1:
+    number = str(info_number or "").upper()
+    values = list(raw) if isinstance(raw, (list, tuple)) else [raw]
+    if number == "A":
+        if len(values) != n_alts:
+            return ""
+        value = values[alt_index]
+    elif number == "R":
+        if len(values) != n_alts + 1:
+            return ""
+        value = values[alt_index + 1]
+    elif n_alts == 1:
         # pysam returns a scalar str for Number=1 String INFO and a tuple for
         # Number=.; join tuples with ';' rather than iterating characters
         # ("Pathogenic" -> "P;a;t;h;o;g;e;n;i;c", audit M1).
         if isinstance(raw, str):
             return raw
         return ";".join(raw) if raw else ""
-    number = str(info_number or "").upper()
-    values = list(raw) if isinstance(raw, (list, tuple)) else [raw]
-    if number == "A" and len(values) == n_alts:
-        value = values[alt_index]
-    elif number == "R" and len(values) == n_alts + 1:
-        value = values[alt_index + 1]
     else:
         return ""
     if value is None:
         return ""
     if isinstance(value, (list, tuple)):
-        value = ";".join(str(v) for v in value if v is not None and str(v) != ".")
+        parts = []
+        for item in value:
+            if item is None:
+                continue
+            text = str(item)
+            if text in ("", "."):
+                continue
+            parts.append(text)
+        value = ";".join(parts)
     else:
         value = str(value)
     return "" if value in ("", ".") else value
