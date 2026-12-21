@@ -6,11 +6,16 @@ names and their order are read from the ##INFO=<ID=CSQ,...> header line, so
 the parser stays correct regardless of which annotation flags were enabled.
 vep-rs writes the spec as `Description="... Format: A|B|C">` (colon inside the
 description, NOT a bare Format= key), so the header regex accepts both
-`Format=` and `Format:`. With --pick there is one picked consequence per
-variant; the first CSQ entry is used. Chosen deliberately over the full
-vcf2maf stack so the pipeline has zero Perl dependencies while retaining the
-fields that matter: gene symbol, consequence, HGVS c/p, depth, VAF, and
-variant classification.
+`Format=` and `Format:`. Multiallelic records (Mutect2 keeps multiple ALT
+alleles in one VCF record) are split into one MAF row per ALT: CSQ entries
+are selected per ALT by their `Allele` subfield (single-ALT records keep the
+legacy first-entry fallback, and multi-ALT records without an Allele subfield
+pair entries positionally only when the entry count matches the ALT count),
+and Number=R FORMAT/AD counts are remapped per ALT (AD[0] reference,
+AD[i+1] ALT i) so t_ref_count/t_alt_count/t_vaf are per-allele. Chosen
+deliberately over the full vcf2maf stack so the pipeline has zero Perl
+dependencies while retaining the fields that matter: gene symbol,
+consequence, HGVS c/p, depth, VAF, and variant classification.
 
 MAF conventions (mskcc vcf2maf-compatible):
 - Variant_Classification follows the canonical consequence->class table,
@@ -119,6 +124,47 @@ def parse_csq_entries(csq_value: str, fields: list[str]) -> list[dict[str, str]]
         if fields and len(parts) == len(fields):
             entries.append(dict(zip(fields, parts)))
     return entries
+
+
+def select_csq_for_alt(
+    entries: list[dict[str, str]], alt: str, alt_index: int, alts: list[str]
+) -> dict[str, str]:
+    """Pick the CSQ entry that belongs to one ALT allele.
+
+    VEP annotates each ALT separately with an `Allele` subfield. Match it by
+    allele so a multiallelic record cannot take another allele's consequence.
+    Single-ALT records keep the legacy first-entry fallback (fixtures and
+    VEP-normalized indel allele spellings may not equal the VCF ALT string).
+    Multi-ALT records with no Allele subfield at all pair entries by ALT
+    order only when the counts match; otherwise no consequence is asserted
+    for that ALT (the MAF row is still emitted with empty annotations).
+    """
+    if not entries:
+        return {}
+    norm_alt = alt.strip().upper()
+    for entry in entries:
+        if entry.get("Allele", "").strip().upper() == norm_alt:
+            return entry
+    if len(alts) <= 1:
+        return entries[0]
+    if not any(e.get("Allele", "").strip() for e in entries) and len(entries) == len(alts):
+        return entries[alt_index]
+    return {}
+
+
+def ad_of(d: dict[str, str], alt_index: int = 0, n_alts: int = 1) -> tuple[str, str]:
+    """Return (ref_count, alt_count) from FORMAT/AD for one ALT allele.
+
+    FORMAT/AD is Number=R: [ref, alt1, alt2, ...]. For multiallelic records
+    require the per-ALT slot rather than misreading a biallelic AD vector."""
+    ad = d.get("AD", "").split(",")
+    if len(ad) < 2:
+        return "", ""
+    if n_alts == 1:
+        return ad[0], ad[1]
+    if len(ad) >= n_alts + 1:
+        return ad[0], ad[alt_index + 1]
+    return "", ""
 
 
 def trim_alleles(ref: str, alt: str) -> tuple[str, str, int]:
@@ -234,14 +280,15 @@ def main() -> int:
             if line.startswith("#"):
                 continue
             f = line.rstrip("\n").split("\t")
-            chrom, pos, _id, ref, alt = f[0], f[1], f[2], f[3], f[4]
+            chrom, pos, _id, ref, alt_field = f[0], f[1], f[2], f[3], f[4]
             info: dict[str, str] = {}
             for kv in f[7].split(";"):
                 if "=" in kv:
                     k, v = kv.split("=", 1)
                     info[k] = v
             entries = parse_csq_entries(info.get("CSQ", ""), csq_fields)
-            csq = entries[0] if entries else {}
+            alts = alt_field.split(",") if alt_field else [""]
+            n_alts = len(alts)
             fmt_keys = f[8].split(":") if len(f) > 9 else []
             data = f[9:]
             if not samples:
@@ -259,54 +306,50 @@ def main() -> int:
 
             t = fields_at(t_col)
             n = fields_at(n_col)
-
-            def ad_of(d: dict) -> tuple[str, str]:
-                ad = d.get("AD", "").split(",")
-                if len(ad) >= 2:
-                    return ad[0], ad[1]
-                return "", ""
-
-            t_ref, t_alt = ad_of(t)
-            n_ref, n_alt = ad_of(n)
             t_depth = t.get("DP", "")
             n_depth = n.get("DP", "")
-            vaf = ""
-            if t_depth and t_alt:
-                try:
-                    vaf = f"{int(t_alt) / int(t_depth):.4f}"
-                except (ValueError, ZeroDivisionError):
-                    vaf = ""
 
-            tref, talt, prefix = trim_alleles(ref, alt)
-            if not tref and not talt:
-                continue  # ref == alt after trimming: not a variant
-            vtype = variant_type(tref, talt)
-            if not tref or not talt:  # pure indel -> "-" padding (mskcc style)
-                ref_col = "-" if not tref else tref
-                alt_col = "-" if not talt else talt
-            else:
-                ref_col, alt_col = tref, talt
-            # First differing VCF base sits at pos + prefix (trim removed that
-            # many shared leading bases). mskcc vcf2maf keeps the anchor base
-            # untrimmed and then advances one — identical net coordinates.
-            start = int(pos) + prefix
-            end = start if not tref else start + len(tref) - 1
-            conseq = csq.get("Consequence", "")
-            rows.append([
-                csq.get("SYMBOL", ""),
-                chrom, str(start), str(end),
-                ref_col, args.tumor_id, args.normal_id,
-                classify(conseq, vtype, tref, talt),
-                vtype,
-                ref_col, alt_col,
-                _id if _id.startswith("rs") else "",
-                t_depth, t_ref, t_alt,
-                n_depth, n_ref, n_alt,
-                vaf,
-                csq.get("HGVSc", ""), csq.get("HGVSp", ""),
-                csq.get("Feature", ""),
-                conseq,
-            ])
+            for alt_index, alt in enumerate(alts):
+                csq = select_csq_for_alt(entries, alt, alt_index, alts)
+                t_ref, t_alt = ad_of(t, alt_index, n_alts)
+                n_ref, n_alt = ad_of(n, alt_index, n_alts)
+                vaf = ""
+                if t_depth and t_alt:
+                    try:
+                        vaf = f"{int(t_alt) / int(t_depth):.4f}"
+                    except (ValueError, ZeroDivisionError):
+                        vaf = ""
+
+                tref, talt, prefix = trim_alleles(ref, alt)
+                if not tref and not talt:
+                    continue  # ref == alt after trimming: not a variant
+                vtype = variant_type(tref, talt)
+                if not tref or not talt:  # pure indel -> "-" padding (mskcc style)
+                    ref_col = "-" if not tref else tref
+                    alt_col = "-" if not talt else talt
+                else:
+                    ref_col, alt_col = tref, talt
+                # First differing VCF base sits at pos + prefix (trim removed
+                # that many shared leading bases). mskcc vcf2maf keeps the
+                # anchor base untrimmed and advances one — same coordinates.
+                start = int(pos) + prefix
+                end = start if not tref else start + len(tref) - 1
+                conseq = csq.get("Consequence", "")
+                rows.append([
+                    csq.get("SYMBOL", ""),
+                    chrom, str(start), str(end),
+                    ref_col, args.tumor_id, args.normal_id,
+                    classify(conseq, vtype, tref, talt),
+                    vtype,
+                    ref_col, alt_col,
+                    _id if _id.startswith("rs") else "",
+                    t_depth, t_ref, t_alt,
+                    n_depth, n_ref, n_alt,
+                    vaf,
+                    csq.get("HGVSc", ""), csq.get("HGVSp", ""),
+                    csq.get("Feature", ""),
+                    conseq,
+                ])
 
     if not csq_fields:
         print(

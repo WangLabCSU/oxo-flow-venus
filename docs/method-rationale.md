@@ -119,6 +119,11 @@ labeled as such in delivery.
 ## 6. Variant annotation — vep-rs (VEP, GRCh38 cache v113)
 
 **What.** Functional consequence annotation of the delivered VCF/MAF.
+Multiallelic Mutect2 records remain multiallelic in the delivered VCF (the
+upstream call format) but are expanded per ALT allele in the MAF and clinical
+evidence outputs: CSQ entries are matched by their `Allele` subfield and
+FORMAT/AD/AF (plus gnomAD INFO/AF) are remapped per ALT so no allele inherits
+another allele's consequence or allele fraction.
 
 **Why.** VEP's consequence model is the community reference used by COSMIC,
 ClinVar and dbNSFP integrations. The Rust re-implementation (vep-rs 0.3.1)

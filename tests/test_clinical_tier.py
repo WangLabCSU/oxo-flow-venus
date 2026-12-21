@@ -353,5 +353,125 @@ class AuditG4Regression(unittest.TestCase):
             self.assertNotIn("{", agg["clinvar_ids"])
 
 
+class MultiallelicRegression(unittest.TestCase):
+    """Mutect2 multiallelic records: per-ALT CSQ, AD/AF and tiering rows."""
+
+    VCF_HEADER = [
+        "##fileformat=VCFv4.2", "##contig=<ID=chr7>",
+        "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Format: "
+        "Allele|SYMBOL|Consequence|HGVSp\">",
+        "##INFO=<ID=AF,Number=A,Type=Float,Description=\"gnomAD AF\">",
+        "##INFO=<ID=CLNSIG,Number=.,Type=String,Description=\"ClinVar\">",
+        "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"G\">",
+        "##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"AD\">",
+        "##FORMAT=<ID=DP,Number=1,Type=Integer,Description=\"DP\">",
+        "##FORMAT=<ID=AF,Number=A,Type=Float,Description=\"Allele fraction\">",
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tTUMOR",
+    ]
+
+    def _run(self, tmp, records):
+        var_p = os.path.join(tmp, "var.tsv")
+        ev_p = os.path.join(tmp, "ev.tsv")
+        as_p = os.path.join(tmp, "as.tsv")
+        out_p = os.path.join(tmp, "out.tsv")
+        tsv(var_p, VARIANT_COLS, [
+            ("v1", "EGFR", "L858R", "NP:p.Leu858Arg", "", "mp1",
+             "", "", "", "", "", "", ""),
+            # Coordinate-only bridge for ALT T (protein key S768I does not
+            # match the CSQ HGVSp Arg175Ter).
+            ("v2", "TP53", "S768I", "NP:p.Ser768Ile", "", "mp2",
+             "", "GRCh38", "7", "100", "100", "G", "T"),
+        ])
+        tsv(ev_p, EVIDENCE_COLS, [
+            ("mp1", "osimertinib", "NSCLC", "A", "Predictive"),
+            ("mp2", "drugT", "NSCLC", "C", "Predictive"),
+        ])
+        tsv(as_p, ASSERTION_COLS, [])
+        vcf_p = os.path.join(tmp, "in.vcf")
+        with open(vcf_p, "w") as fh:
+            fh.write("\n".join(self.VCF_HEADER) + "\n" + "\n".join(records) + "\n")
+        proc = subprocess.run(
+            [sys.executable, os.path.join(os.path.dirname(__file__), "..", "scripts",
+                                          "clinical_tier.py"),
+             "--vcf", vcf_p, "--civic-variant-tsv", var_p,
+             "--civic-evidence-tsv", ev_p, "--civic-assertion-tsv", as_p,
+             "--tumor-id", "TUMOR", "--out", out_p],
+            capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise AssertionError(proc.stderr)
+        with open(out_p) as fh:
+            return list(csv.DictReader(fh, delimiter="\t"))
+
+    def test_multiallelic_per_alt_rows_csq_ad_af_and_tiers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # CSQ entries intentionally reversed vs ALT order (T first, A
+            # second): each ALT must take its own Allele's consequence.
+            rec = (
+                "chr7\t100\t.\tG\tA,T\t100\tPASS\t"
+                "CSQ=T|TP53|stop_gained|ENSP:p.Arg175Ter,"
+                "A|EGFR|missense_variant|ENSP:p.Leu858Arg;"
+                "AF=0.001,0.002\t"
+                "GT:AD:DP:AF\t1/2:50,20,30:100:0.20,0.30"
+            )
+            rows = self._run(tmp, [rec])
+            self.assertEqual(len(rows), 2)
+            by_alt = {r["alt"]: r for r in rows}
+            a, t = by_alt["A"], by_alt["T"]
+            self.assertEqual(a["pos"], "100")
+            self.assertEqual(a["ref"], "G")
+            self.assertEqual(a["gene"], "EGFR")
+            self.assertEqual(a["consequence"], "missense_variant")
+            self.assertEqual(a["hgvsp"], "L858R")
+            self.assertEqual(a["tumor_vaf"], "0.2")
+            self.assertEqual(a["gnomad_af"], "0.001")
+            self.assertEqual(a["civic_variant"], "L858R")
+            self.assertEqual(a["amp_tier"], "I")
+            self.assertEqual(a["tier_basis"], "protein:EGFR:L858R")
+            self.assertEqual(a["civic_therapies"], "osimertinib")
+            self.assertEqual(t["gene"], "TP53")
+            self.assertEqual(t["consequence"], "stop_gained")
+            self.assertEqual(t["hgvsp"], "R175*")
+            self.assertEqual(t["tumor_vaf"], "0.3")
+            self.assertEqual(t["gnomad_af"], "0.002")
+            self.assertEqual(t["civic_variant"], "S768I")
+            self.assertEqual(t["amp_tier"], "II")
+            self.assertEqual(t["tier_basis"], "grch38_coord")
+            self.assertEqual(t["civic_therapies"], "drugT")
+
+    def test_multiallelic_ad_fallback_vaf_without_format_af(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rec = (
+                "chr7\t100\t.\tG\tA,T\t100\tPASS\t"
+                "CSQ=T|TP53|stop_gained|ENSP:p.Arg175Ter,"
+                "A|EGFR|missense_variant|ENSP:p.Leu858Arg;"
+                "AF=0.001,0.002\t"
+                "GT:AD:DP\t1/2:50,20,30:100"
+            )
+            rows = self._run(tmp, [rec])
+            by_alt = {r["alt"]: r for r in rows}
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(by_alt["A"]["tumor_vaf"], "0.2")
+            self.assertEqual(by_alt["T"]["tumor_vaf"], "0.3")
+            # gnomAD INFO AF is still remapped per ALT.
+            self.assertEqual(by_alt["A"]["gnomad_af"], "0.001")
+            self.assertEqual(by_alt["T"]["gnomad_af"], "0.002")
+
+    def test_helpers_alt_selection_and_number_a_remapping(self):
+        raw = ("T|TP53|stop_gained|ENSP:p.Arg175Ter,"
+               "A|EGFR|missense_variant|ENSP:p.Leu858Arg")
+        fields = ["Allele", "SYMBOL", "Consequence", "HGVSp"]
+        alts = ["A", "T"]
+        self.assertEqual(ct.csq_pick(raw, fields, alt="A", alt_index=0, alts=alts)["SYMBOL"], "EGFR")
+        self.assertEqual(ct.csq_pick(raw, fields, alt="T", alt_index=1, alts=alts)["SYMBOL"], "TP53")
+        self.assertIsNone(ct.csq_pick(raw, fields, alt="C", alt_index=0, alts=["A", "C"]))
+        self.assertEqual(ct.csq_pick(raw, fields, alt="unmatched", alt_index=0, alts=["unmatched"])["SYMBOL"], "TP53")
+        self.assertEqual(ct.allele_value((0.2, 0.3), 1, 2), 0.3)
+        self.assertIsNone(ct.allele_value((0.2,), 1, 2))
+        self.assertEqual(ct.allele_value(0.5, 0, 1), 0.5)
+        self.assertEqual(ct.ad_vaf((50, 20, 30), 0, 2), 0.2)
+        self.assertEqual(ct.ad_vaf((50, 20, 30), 1, 2), 0.3)
+        self.assertIsNone(ct.ad_vaf((50, 30), 1, 2))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
