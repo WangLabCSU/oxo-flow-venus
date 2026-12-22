@@ -184,9 +184,15 @@ relative editable dependency on a local BigMHC checkout at
 git clone https://github.com/griffithlab/bigmhc.git envs/pvac/refdata/bigmhc_src
 git -C envs/pvac/refdata/bigmhc_src checkout 6c37f2cef8e0fc6095c9e1aff90ecfe167032df3
 (cd envs/pvac && pixi lock --manifest-path pixi.toml)
+scripts/prepare_bigmhc_shim.sh   # writes refdata/bin/bigmhc_predict (-j 4 -b 2048)
 scripts/bootstrap_envs.sh pvac
 oxo-flow run venus.oxoflow --arg run_neoantigen=true
 ```
+
+`scripts/prepare_bigmhc_shim.sh` writes the `bigmhc_predict` wrapper into
+`config.bigmhc_shim_dir` (`refdata/bin`, created by default): pVACtools
+forwards no thread/batch arguments, so the shim pins `-j 4 -b 2048` and
+forwards to the real console script in `envs/pvac`.
 
 See [`docs/refdata.md`](docs/refdata.md) §11 for BigMHC/PRIME/MixMHCpred
 licences, modeling paths, and pVACview.
@@ -205,13 +211,27 @@ the workflow via `[workflow] pairs_file = "config/pairs.tsv"` and
 | `experiment` | Tumor sample id (the `{experiment}` used in per-sample paths/log labels). |
 | `control` | Normal sample id. Non-empty selects paired rules; **leave empty for a tumor-only pair**. |
 
-Example (paired, then tumor-only; tab-separated):
+Example (paired cohort; tab-separated):
 
 ```tsv
 pair_id	experiment	control
 Pt01	Pt01-TD	Pt01-B
-Pt12	Pt12-TD
 ```
+
+Example (tumor-only cohort; tab-separated):
+
+```tsv
+pair_id	experiment	control
+Pt12	Pt12-TD	
+```
+
+A tumor-only row has an **empty third field** and therefore ends with a
+literal tab after `Pt12-TD`. Editors that trim trailing whitespace can drop
+it; generate or check the file explicitly, e.g.
+`printf 'pair_id\texperiment\tcontrol\nPt12\tPt12-TD\t\n' > config/pairs.tsv`
+or `cat -A config/pairs.tsv`. Keep paired and tumor-only rows in separate
+files/cohorts: the parser requires the same field count on every row and
+cohort aggregations assume a homogeneous cohort.
 
 ### `config/groups.tsv` (assay groups)
 
@@ -314,12 +334,12 @@ X/A≥0.85 and Y/A≤0.02, else `ambiguous` (constants disclosed in the
 collector; report renders them too). The cohort has no recorded sex metadata, so treat every call as a
 coverage-based hypothesis to review, not a sample-sheet correction.
 
-**Cross-sample contamination** is assessed per WGS sample by the optional
+**Cross-sample contamination** is assessed per WGS sample by the gated
 VerifyBamID2 rule (`wgs_verifybamid2`, default gate
 `run_verifybamid2 = "true"`). It requires the VerifyBamID2 static binary
 and the 1000G phase3 100k-marker GRCh38 SVD panel
-(`verifybamid2_bin`, `verifybamid2_svd_prefix`; download/checksums in
-[`docs/refdata.md`](docs/refdata.md) §13). The rule emits
+(`verifybamid2_bin`, `verifybamid2_svd_prefix`; download details and md5/size
+checks in [`docs/refdata.md`](docs/refdata.md) §13). The rule emits
 `qc/alignqc/{sample}.selfSM` and `.Ancestry`; the collector writes FREEMIX
 and depth/SNS/read counts into `qc/alignqc/wgs_alignqc_summary.tsv`
 (`contamination_freemix`, `contamination_avg_dp`, `contamination_snp_count`,
@@ -465,7 +485,8 @@ WGS is the default; a WES/panel run needs these config keys set:
 
 ### Operating on a run workdir (vendored workflow copy)
 
-A run workdir (`processed-wsx/`) contains its own copy of `venus.oxoflow`,
+A run workdir (a self-contained vendored copy of this repository,
+`<workdir>/`) contains its own copy of `venus.oxoflow`,
 `rules/`, `scripts/`, `envs/`, `resources/`. oxo-flow binds environment
 manifests and checkpoint fingerprints to **workdir-resolved paths**, so:
 
@@ -491,7 +512,7 @@ entry point, same env as `pvacseq`):
 
 ```bash
 # from the run workdir, with envs/pvac materialized:
-pixi run -e envs/pvac -- pvacview run neoantigen/{pair_id}/run/MHC_Class_I/
+pixi run --manifest-path envs/pvac/pixi.toml -- pvacview run neoantigen/{pair_id}/run/MHC_Class_I/
 # --r_path (default "R") and --port (default 3333) are its only other options
 ```
 
@@ -560,7 +581,7 @@ strategy treats it is catalogued in
 
 - Linux x86-64; tested and CI-pinned **oxo-flow v0.36.1** (workflow features require >= 0.24; v0.36.1 includes the `[engine]` disk-pressure guard).
 - [pixi](https://pixi.sh) on PATH (workflow environments are materialized per module under `envs/<module>/.pixi/envs/default` via `scripts/bootstrap_envs.sh`; the optional `pvac` env is opt-in).
-- Reference data (see `venus.oxoflow [config]` for the exact keys): GRCh38 FASTA + BWA-MEM2 index, STAR index + GENCODE GTF, GATK resource bundle (dbsnp/mills/gnomad/PoN), vep-rs binary + JSON cache, single-cell reference for dnbc4tools, CNVkit normal reference for tumor-only CNV.
+- Reference data (see `venus.oxoflow [config]` and [`docs/refdata.md`](docs/refdata.md) for the exact keys): GRCh38 FASTA + BWA-MEM2 index, STAR index + GENCODE GTF, GATK resource bundle (dbsnp/mills/gnomad/PoN), vep-rs binary + JSON cache, single-cell reference for dnbc4tools, CNVkit normal reference for tumor-only CNV, ASCAT G1000 hg38 reference set, AmpliconSuite ecDNA data repo (`aa_data_repo`), clinical knowledgebases (CIViC + ClinVar), and VerifyBamID2 binary + 1000G SVD panel. Opt-in modules additionally need neoantigen/TRUST4/arcasHLA references.
 
 ## Reference data
 
@@ -578,10 +599,11 @@ oxo-flow run venus.oxoflow --arg genome_fa=/path/to/GRCh38.d1.vd1.fa \
 ```
 
 [`docs/refdata.md`](docs/refdata.md) is the authoritative portable reference
-contract: public source URL, version/checksum, download or build command, and
-verification for every asset (genome/BWA index, GATK resources, STAR/GENCODE,
-VEP cache/binary, single-cell reference, ASCAT/CNV, clinical knowledgebases,
-neoantigen tools, ecDNA data repo, VerifyBamID2 panel). Run
+contract: public source URL, version, download or build command, and
+verification (checksums where upstream publishes them) for every asset
+(genome/BWA index, GATK resources, STAR/GENCODE, VEP cache/binary,
+single-cell reference, ASCAT/CNV, clinical knowledgebases, neoantigen tools,
+ecDNA data repo, VerifyBamID2 panel). Run
 `scripts/verify_refdata.sh venus.oxoflow` to validate a configured layout.
 
 Rules for keys consumed by opt-in modules (`run_tcr`, `run_hla_rna`,
@@ -670,7 +692,7 @@ placeholder noting that no model was fit). There is no samtools fallback.
 
 ## Docs and support
 
-- [`docs/refdata.md`](docs/refdata.md) — portable reference provenance, download/build commands and checksums.
+- [`docs/refdata.md`](docs/refdata.md) — portable reference provenance, download/build commands and verification (checksums where upstream publishes them).
 - [`docs/method-rationale.md`](docs/method-rationale.md) — methodology choices and limitations.
 - [`docs/artifacts.md`](docs/artifacts.md) — full output inventory and cleanup classes.
 - [`docs/cleanup.md`](docs/cleanup.md) — cleanup modes and protected outputs.

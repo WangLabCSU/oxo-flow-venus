@@ -14,6 +14,11 @@ set -euo pipefail
 MHCFLURRY_DATA="${MHCFLURRY_DATA:-refdata/mhcflurry_data}"
 VEP_PLUGINS_DIR="${VEP_PLUGINS_DIR:-refdata/vep_plugins}"
 DTU_DIR="${DTU_DIR:-refdata/dtu_mhc}"
+BIGMHC_SHIM_DIR="${BIGMHC_SHIM_DIR:-refdata/bin}"
+
+WORK_TMP="$(mktemp -d "${TMPDIR:-/tmp}/venus_neo_prep.XXXXXX")"
+trap 'rm -rf "$WORK_TMP"' EXIT
+STATUS_TSV="$WORK_TMP/neo_tool_status.tsv"
 
 echo "== 1. SpecHLA deployment =="
 if ! command -v spechla >/dev/null 2>&1; then
@@ -51,16 +56,16 @@ for pm in Wildtype.pm Frameshift.pm; do
 done
 
 echo "== 4. DTU tools check =="
-printf "tool\tpresent\tpath\n" > /tmp/neo_tool_status.tsv
+printf "tool\tpresent\tpath\n" > "$STATUS_TSV"
 for t in NetMHCpan NetMHCIIpan; do
     p=""
     [ -x "$DTU_DIR/$t" ] && p="$DTU_DIR/$t"
     command -v "$t" >/dev/null 2>&1 && p="$(command -v $t)"
     printf "%s\t%s\t%s\n" "$t" "$([ -n "$p" ] && echo yes || echo no)" "$p" \
-        >> /tmp/neo_tool_status.tsv
+        >> "$STATUS_TSV"
 done
-cat /tmp/neo_tool_status.tsv
-if grep -q "no	" /tmp/neo_tool_status.tsv; then
+cat "$STATUS_TSV"
+if grep -q "no	" "$STATUS_TSV"; then
     echo "NOTE: absent DTU tools stay excluded from P0 predictions (class-II"
     echo "      predictions will be reported as not_run, honestly). To enable:"
     echo "      download NetMHCpan-4.1b / NetMHCIIpan (academic license) from"
@@ -69,11 +74,17 @@ fi
 
 echo "== [config] lines =="
 cat << EOF
-neo_predictors = "MHCflurry"
+# Predictor lists mirror the shipped venus.oxoflow defaults; do not replace
+# them with a narrower list or pVACtools loses the PRIME/BigMHC/MixMHCpred
+# immunogenicity predictors.
+neo_predictors = "MHCflurry MixMHCpred PRIME BigMHC_EL BigMHC_IM"
+neo_predictors_seq = "MHCflurry MixMHCpred PRIME BigMHC_EL BigMHC_IM MHCnuggetsII MixMHC2pred"
+neo_class_ii_epitope_len = "12,13,14,15,16,17,18"
 neo_binding_nm = 500
 neo_min_alleles = 2
 neo_tumor_purity = ""
 mhcflurry_data_dir = "$MHCFLURRY_DATA"
 vep_plugins_dir = "$VEP_PLUGINS_DIR"
+bigmhc_shim_dir = "$BIGMHC_SHIM_DIR"
 EOF
 echo "PREPARE_NEOANTIGEN_DONE"

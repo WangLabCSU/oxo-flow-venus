@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 """Re-annotate the gene column of an existing CNVkit reference .cnn.
 
 Why: CNVkit tumor-only mode takes gene names from the reference .cnn's gene
