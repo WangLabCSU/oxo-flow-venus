@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Static contract tests for the heavy-module gates and their companions.
 
-The four opt-out gates (run_ecdna / run_neoantigen / run_ascat /
+The heavy-module gates (run_ecdna / run_neoantigen / run_ascat /
 run_verifybamid2) default to "true" (unchanged production plan). When a gate
 is false, every gated producer must be replaced by a companion writing the
 same output paths so the report chain stays resolvable; companions must have
@@ -205,10 +205,12 @@ def referenced_keys(rules):
 
 
 class GatedContract(unittest.TestCase):
-    def test_gate_config_defaults_true(self):
+    def test_gate_config_defaults(self):
         config = MAIN["config"]
         for gate in GATES:
-            self.assertEqual(config[gate], "true", gate)
+            want = "false" if gate == "run_neoantigen" else "true"
+            self.assertEqual(config[gate], want, gate)
+        self.assertEqual(config["run_neoantigen"], "false")
 
     def test_gated_rules_reference_their_gate(self):
         for gate, names in GATED_RULES.items():

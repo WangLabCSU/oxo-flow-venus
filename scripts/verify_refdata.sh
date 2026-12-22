@@ -8,10 +8,9 @@
 # dnbc4tools reference/binary, ASCAT tables) and re-runs the ASCAT table
 # validation from scripts/download_ascat_refdata.sh without re-downloading.
 #
-# Layout note (2026-10-11): all assets physically live under the canonical
-# root /home/data/reference/; a few config strings still point at historical
-# locations that are now compat symlinks into that root. This script checks
-# the CONFIGURED strings, so symlink breakage is exactly what it catches.
+# The script checks the CONFIGURED strings in venus.oxoflow (for example
+# refdata/<name> placeholders or absolute paths in a cohort workdir), so a
+# missing path or broken symlink is caught before a run starts.
 # cnv_reference is WARN-only: it is documented as configured-but-not-deployed
 # (docs/refdata.md §7) and only tumor-only CNV would need it.
 #

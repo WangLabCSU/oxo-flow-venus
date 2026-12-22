@@ -12,13 +12,13 @@
 #                      production host; the demo host needs none)
 #   ONCOKB_BASE        API base (default https://api.oncokb.org/api/v1;
 #                      https://demo.oncokb.org/api/v1 for connectivity checks)
-#   ONCOKB_OUT         snapshot dir (default /home/data/reference/oncokb/<date>)
+#   ONCOKB_OUT         snapshot dir (default refdata/oncokb/<date>)
 # Produces: genes.json, drugs.json, alterations per gene, a flat TSV view and
 # an md5 manifest; prints the [config] lines for venus.oxoflow.
 set -euo pipefail
 
 BASE="${ONCOKB_BASE:-https://api.oncokb.org/api/v1}"
-OUT="${ONCOKB_OUT:-/home/data/reference/oncokb/$(date +%Y%m%d)}"
+OUT="${ONCOKB_OUT:-refdata/oncokb/$(date +%Y%m%d)}"
 TOKEN_FILE="${ONCOKB_TOKEN_FILE:-}"
 AUTH=()
 if [ -n "$TOKEN_FILE" ] && [ -s "$TOKEN_FILE" ]; then

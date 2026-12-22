@@ -201,7 +201,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/1a/62/c8d562e7766786ba6587d09c5a8ba9f718ed3fa8af7f4553e8f91c36f302/xlrd-2.0.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/88/eb/1e6af9959a567901a7e7c7cef2e75883e487df223ed67f9a8977ff863bd8/xlsxwriter-3.3.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/ad/98/13de6727f36b7128e82f42a1841756990e498e55f3a20075a10fa5b9d9a4/xvfbwrapper-0.2.37-py3-none-any.whl
-      - pypi: /home/data/reference/bigmhc_src
+      - pypi: refdata/bigmhc_src
 packages:
 - conda: https://conda.anaconda.org/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda
   build_number: 20
@@ -325,7 +325,7 @@ packages:
   requires_dist:
   - wheel>=0.23.0,<1.0
   - six>=1.6.1,<2.0
-- pypi: /home/data/reference/bigmhc_src
+- pypi: refdata/bigmhc_src
   name: bigmhc
   version: 1.0.1
   sha256: 715d1f04cb2e1043016aed63883bc1da11e83fadb29f2e5ff0217e8f4c7126a9

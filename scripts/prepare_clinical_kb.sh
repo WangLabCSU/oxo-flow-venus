@@ -2,7 +2,7 @@
 # Host-side knowledgebase preparation for the venus clinical module.
 #
 # Downloads the LATEST CIViC monthly dump (variant/evidence/assertion TSVs)
-# and the ClinVar weekly GRCh38 VCF into /home/data/reference/clinical_kb/
+# and the ClinVar weekly GRCh38 VCF into refdata/clinical_kb/
 # (override with CLINICAL_KB_DIR). Not a pipeline rule: KB refreshes are
 # deliberate host operations so rule fingerprints stay stable. After running,
 # update the KB paths/tag in venus.oxoflow [config] and docs/refdata.md.
@@ -12,7 +12,7 @@
 # FTP. Re-running is idempotent (skips complete files).
 set -euo pipefail
 
-KB_DIR="${CLINICAL_KB_DIR:-/home/data/reference/clinical_kb}"
+KB_DIR="${CLINICAL_KB_DIR:-refdata/clinical_kb}"
 API="https://civicdb.org/api/graphql"
 CLINVAR_BASE="https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38"
 

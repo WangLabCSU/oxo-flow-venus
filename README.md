@@ -13,6 +13,119 @@
 
 **Venus** is a tumor multi-omics pipeline built on [oxo-flow](https://github.com/Traitome/oxo-flow), covering the full path from raw FASTQ to a cohort clinical report: somatic SNV/indel calling, copy-number analysis, bulk RNA-seq, single-cell RNA-seq, and an auto-generated methods section.
 
+## Contents
+
+- [Installation and setup](#installation-and-setup)
+- [Quick start](#quick-start)
+- [What it does](#what-it-does)
+- [Heavy-module gates](#heavy-module-gates)
+- [Cohort sheets](#cohort-sheets)
+- [Groups and assay gating](#groups-and-assay-gating)
+- [Library strandedness](#library-strandedness)
+- [WGS alignment QC and sex check (per sample)](#wgs-alignment-qc-and-sex-check-per-sample)
+- [RNA fusion screening (screening-level)](#rna-fusion-screening-screening-level)
+- [scRNA doublet/ambient QC](#scrna-doubletambient-qc)
+- [Repository layout](#repository-layout)
+- [Environments: materialize with bootstrap_envs.sh](#environments-materialize-with-bootstrap_envssh)
+- [Extending venus with a new module](#extending-venus-with-a-new-module)
+- [Cleaning intermediates](#cleaning-intermediates)
+- [Requirements](#requirements)
+- [Reference data](#reference-data)
+- [Configuration defaults and units](#configuration-defaults-and-units)
+- [Running, provenance and config overrides](#running-provenance-and-config-overrides)
+- [Outputs of note](#outputs-of-note)
+- [Docs and support](#docs-and-support)
+- [License](#license)
+
+## Installation and setup
+
+Run these commands from the repository root. Tested and CI-pinned engine:
+**oxo-flow v0.36.1** (Python 3, pixi, and the module environments below).
+The workflow features require oxo-flow >= 0.24; the `[engine]` disk-pressure
+guard is included in the tested v0.36.1 release.
+
+### 1. Install oxo-flow
+
+```bash
+curl -fL -o oxo-flow.tar.gz \
+  https://github.com/Traitome/oxo-flow/releases/download/v0.36.1/oxo-flow-v0.36.1-x86_64-unknown-linux-gnu.tar.gz
+echo "bd5bd067a211aea105c5c8ddb33ab4e17fa243f7a1b9669b13aed504775b158f  oxo-flow.tar.gz" | sha256sum -c -
+tar xzf oxo-flow.tar.gz
+sudo mv oxo-flow /usr/local/bin/
+oxo-flow --version   # expect 0.36.1
+```
+
+Alternatively, `conda install -c bioconda oxo-flow-cli` (may lag behind
+releases; verify `oxo-flow --version` is >= 0.36.1). Other platform binaries
+are on the [releases page](https://github.com/Traitome/oxo-flow/releases).
+
+### 2. Get this workflow and install pixi
+
+```bash
+git clone https://github.com/WangLabCSU/oxo-flow-venus.git
+cd oxo-flow-venus
+# Install pixi if it is not on PATH (see https://pixi.sh for options):
+curl -fsSL https://pixi.sh/install.sh | bash
+pixi --version
+```
+
+### 3. Materialize the module environments
+
+The repository ships only `envs/<module>/pixi.toml` + `pixi.lock`. Materialize
+them into `envs/<module>/.pixi/envs/default` before the first run:
+
+```bash
+scripts/bootstrap_envs.sh              # all public module envs
+scripts/bootstrap_envs.sh amplicon     # one module (prefix match)
+```
+
+The optional `envs/pvac` environment (neoantigen module) is skipped by the
+default bootstrap because BigMHC is not distributed as a public wheel; see
+[Heavy-module gates](#heavy-module-gates) and
+[`docs/refdata.md`](docs/refdata.md) §11 for the opt-in setup.
+
+### 4. Prepare inputs, cohort sheets and references
+
+- Stage FASTQs in the run workdir as `raw/{sample}_R1.fastq.gz` /
+  `raw/{sample}_R2.fastq.gz`; single-cell FASTQs keep their library naming
+  (see `rules/scrna.oxoflow`).
+- Edit `config/pairs.tsv` and `config/groups.tsv` for your cohort; see
+  [Cohort sheets](#cohort-sheets). A cohort must be homogeneous (all pairs
+  paired or all tumor-only); for a tumor-only cohort pass
+  `--arg tumor_only=true`.
+- Provide reference files. The shipped `[config]` paths are relative
+  `refdata/<name>` placeholders so validate/dry-run work before references
+  exist; a real run needs those files or per-run overrides (see
+  [Reference data](#reference-data) and [`docs/refdata.md`](docs/refdata.md)).
+- Optional modules are controlled by string gates; `run_neoantigen` defaults
+  to `false` (opt-in `envs/pvac`), while `run_ecdna`, `run_ascat` and
+  `run_verifybamid2` default to `true`. Disable any of them with
+  `--arg KEY=false`.
+
+## Quick start
+
+```bash
+# From the repository root after Installation and setup.
+# 1. Static checks and plan preview (do not require the large reference files)
+oxo-flow validate venus.oxoflow
+oxo-flow dry-run venus.oxoflow
+
+# 2. Full run (background) with output provenance digests
+oxo-flow run venus.oxoflow --background --provenance
+
+# 3. Optional: enable the opt-in neoantigen module after setting up envs/pvac
+#    (see Heavy-module gates) and staging its references:
+oxo-flow run venus.oxoflow --background --provenance --arg run_neoantigen=true
+
+# Reports land in report/ ; delivery files in deliver/
+```
+
+Dry-run/validate inspect the workflow and plan only; they do not stage
+references or check runtime file availability. The full run requires the
+FASTQs, cohort sheets, references, and materialized environments described
+above.
+
+
 ## What it does
 
 | Module | Tools | Outputs |
@@ -43,25 +156,94 @@ Analysis modes:
 
 ## Heavy-module gates
 
-Four reference-heavy modules can be switched off with string config flags
-(override with `--arg KEY=false`), all defaulting to `"true"` so production
-plans are unchanged:
+Reference-heavy modules can be switched with string config flags (override
+with `--arg KEY=true|false`). `run_ecdna`, `run_ascat` and `run_verifybamid2`
+default to `"true"`. **`run_neoantigen` defaults to `"false"`** because its
+`envs/pvac` environment requires a manually supplied BigMHC checkout; enable it
+with `--arg run_neoantigen=true` after the opt-in setup below.
 
-| Gate | Disables | Companion(s) |
+| Gate | Effect | Companion(s) |
 |---|---|---|
-| `run_ecdna=false` | `ampliconsuite` (AmpliconSuite ecDNA/AA; AA_DATA_REPO reference) | `ampliconsuite_notrun`: same 5 TSVs + `.suite_finished` as header-only/not-run markers; `ecdna_cohort` stays resolvable and the report renders ecDNA as not run |
-| `run_neoantigen=false` | `vep_reannotate_plugins`, `hla_type_dna`, `gene_symbol_map`, `pvacseq_run*`, `neoantigen_report*`, `pvacfuse_run*`, `scrna_corroboration`; also SpecHLA-dependent `hla_loh`, `hla_dna_rna_qc`, `hla_loh_cohort` | `neoantigen_cohort_none` writes the header-only cohort table; `hla_loh_cohort_none` already covers LOH-off; the report renders neoantigen as not run |
-| `run_ascat=false` | `ascat_paired`, `ascat_cohort`, `hla_loh`, `hla_loh_cohort` | `ascat_cohort_notrun` writes the header-only cohort table (alongside the existing tumor-only companion); report renders ASCAT as not run |
-| `run_verifybamid2=false` | `wgs_verifybamid2` (1000G SVD panel) | `wgs_verifybamid2_notrun` writes not-run `.selfSM`/`.Ancestry` markers; `wgs_alignqc_summary` reports `contamination_freemix = not_assessed(no_selfSM)` |
+| `run_ecdna=false` | Disables `ampliconsuite` (AmpliconSuite ecDNA/AA; AA_DATA_REPO reference) | `ampliconsuite_notrun`: same 5 TSVs + `.suite_finished` as header-only/not-run markers; `ecdna_cohort` stays resolvable and the report renders ecDNA as not run |
+| `run_neoantigen=false` (default) / `=true` (opt-in) | While false, disables `vep_reannotate_plugins`, `hla_type_dna`, `gene_symbol_map`, `pvacseq_run*`, `neoantigen_report*`, `pvacfuse_run*`, `scrna_corroboration`; also SpecHLA-dependent `hla_loh`, `hla_dna_rna_qc`, `hla_loh_cohort` | `neoantigen_cohort_none` writes the header-only cohort table; `hla_loh_cohort_none` already covers LOH-off; the report renders neoantigen as not run |
+| `run_ascat=false` | Disables `ascat_paired`, `ascat_cohort`, `hla_loh`, `hla_loh_cohort` | `ascat_cohort_notrun` writes the header-only cohort table (alongside the existing tumor-only companion); report renders ASCAT as not run |
+| `run_verifybamid2=false` | Disables `wgs_verifybamid2` (1000G SVD panel) | `wgs_verifybamid2_notrun` writes not-run `.selfSM`/`.Ancestry` markers; `wgs_alignqc_summary` reports `contamination_freemix = not_assessed(no_selfSM)` |
 
 Companions share the active rules' declared output paths and carry
 complementary `when` gates, so the engine schedules exactly one producer per
 output. A cohort with no scRNA samples also gets `scrna_integrate_none` /
 `scrna_metrics_cohort_none` header-only companions, keeping the report DAG
-resolvable without selecting a scRNA sample. `envs/pvac/pixi.toml` keeps an
-editable path dependency on the site-local BigMHC checkout
-(`/home/data/reference/bigmhc_src`); keep `run_neoantigen=false` on hosts
-without that path (or repoint the manifest and regenerate `pixi.lock`).
+resolvable without selecting a scRNA sample.
+
+**Opt-in neoantigen environment (BigMHC).** `envs/pvac/pixi.toml` uses a
+relative editable dependency on a local BigMHC checkout at
+`envs/pvac/refdata/bigmhc_src` (BigMHC has no public wheel). The default
+`scripts/bootstrap_envs.sh` skips `pvac`; to enable the module:
+
+```bash
+git clone https://github.com/griffithlab/bigmhc.git envs/pvac/refdata/bigmhc_src
+git -C envs/pvac/refdata/bigmhc_src checkout 6c37f2cef8e0fc6095c9e1aff90ecfe167032df3
+(cd envs/pvac && pixi lock --manifest-path pixi.toml)
+scripts/bootstrap_envs.sh pvac
+oxo-flow run venus.oxoflow --arg run_neoantigen=true
+```
+
+See [`docs/refdata.md`](docs/refdata.md) §11 for BigMHC/PRIME/MixMHCpred
+licences, modeling paths, and pVACview.
+
+## Cohort sheets
+
+Two tab-separated files under `config/` define the cohort. Both are read by
+the workflow via `[workflow] pairs_file = "config/pairs.tsv"` and
+`sample_groups_file = "config/groups.tsv"`.
+
+### `config/pairs.tsv` (paired and tumor-only cases)
+
+| Column | Meaning |
+|---|---|
+| `pair_id` | Case/pair identifier used in output paths (`{pair_id}`). |
+| `experiment` | Tumor sample id (the `{experiment}` used in per-sample paths/log labels). |
+| `control` | Normal sample id. Non-empty selects paired rules; **leave empty for a tumor-only pair**. |
+
+Example (paired, then tumor-only; tab-separated):
+
+```tsv
+pair_id	experiment	control
+Pt01	Pt01-TD	Pt01-B
+Pt12	Pt12-TD
+```
+
+### `config/groups.tsv` (assay groups)
+
+| Column | Meaning |
+|---|---|
+| `name` | Group name (e.g. `DNA`, `bulkRNA`, `scRNA`). |
+| `samples` | Comma-separated sample ids. Quote the field when it contains commas. |
+| `assay` | Assay metadata column exposed per sample as `wildcard.assay`; gate rules with values `wgs`, `rnaseq`, `scrna` (other metadata columns become `wildcard.<key>`). |
+
+Example:
+
+```tsv
+name	samples	assay
+DNA	"Pt01-TD,Pt01-B"	wgs
+bulkRNA	"Pt01-TR"	rnaseq
+scRNA	"Pt01"	scrna
+```
+
+Key rules and caveats:
+
+- **Homogeneous cohort:** all pairs must be paired or all tumor-only. Mixed
+  cohorts are unsupported for cohort aggregation rules (see
+  [Analysis modes](#what-it-does)); pass `--arg tumor_only=true` for an
+  all-tumor-only cohort so paired-only cohort rules redirect to their
+  header-only companions.
+- A sample id may appear in both sheets (tumor/control sample and group
+  member); output paths are disjoint between group and pair rules.
+- The `samples` field in `groups.tsv` is a quoted comma-separated list; sample
+  ids in `pairs.tsv` and `groups.tsv` must match the FASTQ basenames
+  (`raw/{sample}_R1.fastq.gz`, `raw/{sample}_R2.fastq.gz`).
+- A missing `control` cell (empty field) is what drives the tumor-only
+  `when = "wildcard.control == ''"` branches; do not fill it with `NA` or `-`.
 
 ## Groups and assay gating
 
@@ -129,13 +311,22 @@ section.
 The summary also carries the **sex check** (`predicted_sex`): mosdepth
 per-chromosome means vs autosome mean — M if X/A<0.75 and Y/A≥0.05, F if
 X/A≥0.85 and Y/A≤0.02, else `ambiguous` (constants disclosed in the
-collector; report renders them too). The cohort has no recorded sex metadata,
-so treat every call as a coverage-based hypothesis to review, not a
-sample-sheet correction. **Cross-sample contamination is NOT assessed** —
-VerifyBamID2/freemix requires a 1000G genotype reference panel (SVDP bundle)
-and meaningful cohort density; deferred to P2. The
-`contamination_freemix` column carries an explicit `not_assessed` marker so
-downstream tables never present a blank as a measurement.
+collector; report renders them too). The cohort has no recorded sex metadata, so treat every call as a
+coverage-based hypothesis to review, not a sample-sheet correction.
+
+**Cross-sample contamination** is assessed per WGS sample by the optional
+VerifyBamID2 rule (`wgs_verifybamid2`, default gate
+`run_verifybamid2 = "true"`). It requires the VerifyBamID2 static binary
+and the 1000G phase3 100k-marker GRCh38 SVD panel
+(`verifybamid2_bin`, `verifybamid2_svd_prefix`; download/checksums in
+[`docs/refdata.md`](docs/refdata.md) §13). The rule emits
+`qc/alignqc/{sample}.selfSM` and `.Ancestry`; the collector writes FREEMIX
+and depth/SNS/read counts into `qc/alignqc/wgs_alignqc_summary.tsv`
+(`contamination_freemix`, `contamination_avg_dp`, `contamination_snp_count`,
+`contamination_read_count`). With `--arg run_verifybamid2=false` (or when a
+sample has no usable `selfSM` row) the companion `wgs_verifybamid2_notrun`
+writes explicit not-run markers and the summary records
+`contamination_freemix = not_assessed(no_selfSM)` — never a blank or zero.
 
 ## RNA fusion screening (screening-level)
 
@@ -197,7 +388,7 @@ config/pairs.tsv     # tumor/control pairing (control may be empty for tumor-onl
 config/groups.tsv    # sample groups + assay metadata (DNA, bulkRNA, scRNA)
 ```
 
-## Environments: materialize with bootstrap_envs.sh (issue #26)
+## Environments: materialize with bootstrap_envs.sh
 
 The repo ships only `envs/<mod>/pixi.toml` + `pixi.lock` (~1MB); the
 materialized environments (`envs/<mod>/.pixi/envs/default`, several GB per
@@ -205,10 +396,12 @@ module) are **not** part of the repo and must not be committed, copied, or
 rsync'd around with it. Lifecycle:
 
 ```bash
-# fresh clone / fresh vendored workdir — materialize all module envs:
+# fresh clone / fresh vendored workdir — materialize all default module envs:
 scripts/bootstrap_envs.sh
 # after any pixi.toml / pixi.lock change — idempotent re-sync:
 scripts/bootstrap_envs.sh            # or one module: scripts/bootstrap_envs.sh amplicon
+# opt-in neoantigen env (requires the BigMHC checkout; see Heavy-module gates):
+scripts/bootstrap_envs.sh pvac
 ```
 
 Rules:
@@ -216,8 +409,8 @@ Rules:
 - `pixi.lock` is the single source of truth. **Never `pip install` into a
   module env at rule runtime** — that drifts the env from its lock and the
   engine's env fingerprint then re-invalidates the rule on every run
-  (observed with mosek in the amplicon env, issue #23; mosek now lives in
-  the lock as a `[pypi-dependencies]` entry).
+  (for example mosek in the amplicon env; it lives in the lock as a
+  `[pypi-dependencies]` entry).
 - Run workdirs need materialized envs to execute; checkouts (the portal
   copy, mirrors, backups) do not — keep checkouts lock-only and bootstrap
   only where you run. A checkout that accumulated a materialized `.pixi`
@@ -303,7 +496,11 @@ pixi run -e envs/pvac -- pvacview run neoantigen/{pair_id}/run/MHC_Class_I/
 ```
 
 The app serves on `0.0.0.0:3333` (hardcoded `shiny.host`/default `--port`;
-`--port` overrides the in-app default). Upload the run dir's
+`--port` overrides the in-app default). **On shared or multi-user hosts this
+exposes the review interface on every network interface**: restrict access
+with firewall rules or reach it through an SSH local-forward tunnel
+(`ssh -L 3333:localhost:3333 <host>`) instead of opening the port publicly.
+Upload the run dir's
 `MHC_Class_I/all_epitopes.aggregated.tsv` as input 1 (Class I toggle) **and**
 its `.aggregated.metrics.json` as input 2 — the metrics file is **required**,
 not optional (the app hangs with empty threshold/VAF panels without it); an
@@ -361,61 +558,65 @@ strategy treats it is catalogued in
 
 ## Requirements
 
-- Linux x86-64, oxo-flow CLI ≥ 0.24 (the `[engine]` disk-pressure guard additionally needs engine commit `a456c796`+ — PR #845)
-- [pixi](https://pixi.sh) on PATH (workflow environments are materialized per module under `envs/<module>/.pixi/envs/default`; see "Environments: materialize with bootstrap_envs.sh" above)
+- Linux x86-64; tested and CI-pinned **oxo-flow v0.36.1** (workflow features require >= 0.24; v0.36.1 includes the `[engine]` disk-pressure guard).
+- [pixi](https://pixi.sh) on PATH (workflow environments are materialized per module under `envs/<module>/.pixi/envs/default` via `scripts/bootstrap_envs.sh`; the optional `pvac` env is opt-in).
 - Reference data (see `venus.oxoflow [config]` for the exact keys): GRCh38 FASTA + BWA-MEM2 index, STAR index + GENCODE GTF, GATK resource bundle (dbsnp/mills/gnomad/PoN), vep-rs binary + JSON cache, single-cell reference for dnbc4tools, CNVkit normal reference for tumor-only CNV.
 
-## Reference data (gated contract)
+## Reference data
 
-Every `[config]` path default in `venus.oxoflow` is a **relative placeholder**
-(e.g. `genome_fa = "refdata/GRCh38.d1.vd1.fa"`). The files are deliberately not
-shipped: the reference set is tens of GB and site-specific, so a fresh clone
-cannot contain it. This is the port's **gated contract** — the workflow is
-complete and structurally valid as cloned, but *running* it requires an operator
-to provide the references. Consequently the catalog's health checks run with the
-gate closed (`dry-run` validates the DAG without touching a single input; see
-[the fleet's live-testing doc](https://github.com/oxo-flow-community/oxo-flow-community.github.io/blob/main/docs/about/live-testing.md)),
-and the catalog entry's `quickstart_note` says so.
-
-To lift the gate, resolve the placeholders against your machine:
+The repository ships **no large reference files**. Every `[config]` path in
+`venus.oxoflow` defaults to a relative `refdata/<name>` placeholder, so
+`validate`, `lint` and `dry-run` succeed on a fresh clone without touching
+inputs. A real run requires the references described below — either stage
+them under `refdata/` or override the relevant keys:
 
 ```bash
-# either edit the keys in place, or override per run:
-oxo-flow run --arg genome_fa=/data/ref/GRCh38.d1.vd1.fa \
-  --arg gencode_gtf=/data/ref/gencode.v47.gtf ...
+oxo-flow dry-run venus.oxoflow --arg genome_fa=/path/to/GRCh38.d1.vd1.fa \
+  --arg gencode_gtf=/path/to/gencode.v47.primary_assembly.annotation.gtf
+oxo-flow run venus.oxoflow --arg genome_fa=/path/to/GRCh38.d1.vd1.fa \
+  --arg gencode_gtf=/path/to/gencode.v47.primary_assembly.annotation.gtf
 ```
 
-`docs/refdata.md` is the authoritative inventory: for each key it records the
-host path used by our production cohorts, the source/version, and a
-rebuild-or-re-download command. Rules for keys consumed by opt-in modules
-(`run_tcr`, `run_hla_rna`, class-II predictors) only fire when that module is
-switched on, and the heavy modules can be disabled explicitly via
-`run_ecdna` / `run_neoantigen` / `run_ascat` / `run_verifybamid2=false`
-(default `true`); their header-only companions keep the report chain
-resolvable, so an unresolved placeholder for a disabled module never blocks a
-run. The `[engine]` disk guard is set to 20G hold / 100G reclaim by default
-(raise both in a cohort file for large shared production volumes).
+[`docs/refdata.md`](docs/refdata.md) is the authoritative portable reference
+contract: public source URL, version/checksum, download or build command, and
+verification for every asset (genome/BWA index, GATK resources, STAR/GENCODE,
+VEP cache/binary, single-cell reference, ASCAT/CNV, clinical knowledgebases,
+neoantigen tools, ecDNA data repo, VerifyBamID2 panel). Run
+`scripts/verify_refdata.sh venus.oxoflow` to validate a configured layout.
 
-## Quick start
+Rules for keys consumed by opt-in modules (`run_tcr`, `run_hla_rna`,
+class-II predictors, `run_neoantigen` default false) only fire when that
+module is switched on. `run_ecdna`, `run_ascat` and `run_verifybamid2`
+default to `true`; disable with `--arg KEY=false` when their references or
+tools are absent — header-only companions keep the report chain resolvable.
+The `[engine]` disk guard defaults to 20G hold / 100G reclaim; raise both in a
+cohort file for large shared volumes.
 
-```bash
-git clone https://github.com/WangLabCSU/oxo-flow-venus.git
-cd oxo-flow-venus
+## Configuration defaults and units
 
-# 1. Stage inputs (relative to your run workdir)
-#    raw/{sample}_R1.fastq.gz / raw/{sample}_R2.fastq.gz  (WGS + bulk RNA)
-#    single-cell FASTQs keep their library naming — see rules/scrna.oxoflow
-# 2. Edit config/pairs.tsv and config/groups.tsv for your cohort
-#    (groups.tsv assigns each sample id an assay: wgs / rnaseq / scrna)
-# 3. Resolve the refdata/ placeholders in venus.oxoflow [config] to your
-#    references (see Reference data (gated contract) above)
+All keys live in `venus.oxoflow [config]`; override any per run with
+`--arg KEY=VALUE`. Reference-path keys are covered by
+[`docs/refdata.md`](docs/refdata.md); this table lists behavioural defaults.
 
-# Validate, then run
-oxo-flow validate
-oxo-flow run --background --provenance
+| Key(s) | Default | Meaning / units |
+|---|---|---|
+| `pairs_file`, `sample_groups_file` | `config/pairs.tsv`, `config/groups.tsv` | Cohort sheets (see [Cohort sheets](#cohort-sheets)). |
+| `featurecounts_strandedness` | `"0"` | featureCounts `-s`: 0 unstranded, 1 sense, 2 antisense. |
+| `target_bed`, `target_mb`, `tmb_target_args`, `mutect_target_args` | `""`, `3000`, `""`, `""` | WES/panel capture config: `target_bed` empty = WGS; `target_mb` is the all-somatic TMB denominator in Mb; pass `--arg tmb_target_args="--target-bed ..."`/`mutect_target_args`/`cnv_targets_args`/`sv_exome_args` for capture. |
+| `cnv_method` | `"wgs"` | CNVkit binning: `wgs` or `hybrid` (WES/panel). |
+| `msi_coverage` | `"15"` | MSIsensor-pro `-c` per-site coverage floor (15 WGS; 20 recommended WES); `msi_targets_args` reserved empty. |
+| `run_bqsr` | `"true"` | GATK BQSR; `false` uses `bqsr_passthrough` and keeps downstream paths. |
+| `tumor_only`, `has_dna` | `"false"`, `"true"` | Cohort mode / DNA-presence flags; set `tumor_only=true` for an all-tumor-only cohort. |
+| `run_ecdna`, `run_ascat`, `run_verifybamid2` | `"true"` | Reference-heavy module gates (see [Heavy-module gates](#heavy-module-gates)). |
+| `run_neoantigen` | `"false"` | Opt-in neoantigen module (requires `envs/pvac` + BigMHC checkout); `--arg run_neoantigen=true` enables. |
+| `run_tcr`, `run_hla_rna`, `run_hla_loh`, `run_scrna_corr` | `"false"` | Opt-in bulk-RNA TCR/HLA, HLA-LOH and scRNA corroboration modules. |
+| `scrna_chemistry`, `scrna_min_umi` | `"scRNAv2HT"`, `1000` | dnbc4tools chemistry (`auto`, `scRNAv1HT`, `scRNAv2HT`, `scRNAv3HT`, `scRNAv5P`) and minimum UMI threshold. |
+| `neo_binding_nm`, `neo_min_alleles` | `500`, `2` | pVACseq binding threshold (nM) and minimum alleles per pair. |
+| `neo_predictors`, `neo_predictors_seq` | MHCflurry MixMHCpred PRIME BigMHC_EL BigMHC_IM; + MHCnuggetsII MixMHC2pred | Class-I predictor list for pVACfuse; class-I+II list for pvacseq. |
+| `verifybamid2_bin`, `verifybamid2_svd_prefix` | `refdata/verifybamid2/...` | VerifyBamID2 binary and 1000G SVD panel prefix. |
+| `[engine] min_free_disk`, `reclaim_free_disk` | `"20G"`, `"100G"` | Disk-pressure hold/reclaim thresholds. |
 
-# Reports land in report/ ; delivery files in deliver/
-```
+## Running, provenance and config overrides
 
 `--provenance` records a sha256 digest of every rule output into
 `.oxo-flow/checkpoint.json` (`checksums`) as the rule executes. Verify any
@@ -438,10 +639,10 @@ unchanged.
 Every config key can be overridden per run without editing the file:
 
 ```bash
-oxo-flow run --arg target_bed=/data/exome.bed \
-  --arg mutect_target_args="-L /data/exome.bed" --arg cnv_method=hybrid \
-  --arg cnv_targets_args="--targets /data/exome.bed" --arg sv_exome_args="--exome" \
-  --arg tmb_target_args="--target-bed /data/exome.bed" --arg msi_coverage=20
+oxo-flow run venus.oxoflow --arg target_bed=/path/to/exome.bed \
+  --arg mutect_target_args="-L /path/to/exome.bed" --arg cnv_method=hybrid \
+  --arg cnv_targets_args="--targets /path/to/exome.bed" --arg sv_exome_args="--exome" \
+  --arg tmb_target_args="--target-bed /path/to/exome.bed" --arg msi_coverage=20
 ```
 
 Note: `run_bqsr=false` is supported via the companion rule `bqsr_passthrough`
@@ -456,15 +657,26 @@ placeholder noting that no model was fit). There is no samtools fallback.
 - `deliver/{pair_id}.somatic.pass.vcf.gz` — PASS somatic variants (unannotated)
 - `deliver/{pair_id}.somatic.pass.vep.vcf.gz` — VEP-annotated VCF
 - `deliver/{pair_id}.maf` — MAF (2.4.1 subset) for downstream TMB/mutational-signature tools
+- `qc/alignqc/{sample}.selfSM`, `.Ancestry` — VerifyBamID2 contamination estimates for WGS samples (default `run_verifybamid2=true`; see [WGS alignment QC](#wgs-alignment-qc-and-sex-check-per-sample))
 - `deliver/{pair_id}.sv.vcf.gz` — Manta somatic SVs filtered to PASS (paired); `deliver/{pair_id}.sv.tumoronly.vcf.gz` — unscored tumorSV candidates with PR/SR support (tumor-only)
 - `deliver/{pair_id}.msi.tsv` — MSIsensor-pro MSI score (paired runs only; tumor-only MSI needs a panel-of-normals baseline)
 - `report/signatures/{pair_id}.sbs96.counts.tsv` / `.exposures.tsv` — SBS96 channel counts and NNLS-fitted COSMIC v3.1 exposures (with cosine similarity in the run log)
 - `report/tmb/{pair_id}.tmb.tsv` — TMB under two conventions: `tmb_mut_per_mb` (coding non-silent per coding Mb — clinical; FDA label ≥13 mut/Mb since 2026-10-16, with 10–<13 legacy context) and `all_somatic_mut_per_mb` (all PASS per target Mb — WGS literature convention). Zero-variant pairs get an explicit zero-call row (0.000), not a missing row.
 - `report/venus_clinical_report.html` — cohort report; its methods section is generated from `rule_runs` in `.oxo-flow/checkpoint.json`, so it always describes the commands that actually executed
 - `qc/multiqc/multiqc_report.html`, `rna/qc/rna_qc_summary.tsv`, `report/scrna_metrics.tsv`
-- `qc/alignqc/wgs_alignqc_summary.tsv` — per-sample WGS mapping rate, duplicate rate, depth, ≥10x/20x fractions, insert-size median, sex check (screening-level; contamination explicitly not_assessed)
+- `qc/alignqc/wgs_alignqc_summary.tsv` — per-sample WGS mapping rate, duplicate rate, depth, ≥10x/20x fractions, insert-size median, sex check, and VerifyBamID2 contamination (FREEMIX; `not_assessed(no_selfSM)` only when the gate is off or `selfSM` is missing)
 - `report/fusion_screen_cohort.tsv` — RNA fusion screening candidates (panel hits first; screening-level, needs orthogonal confirmation)
 - `report/msi_frameshift_cohort.{tsv,md}` — MSI-H × frameshift-neoantigen cohort page; missing sides render the explicit `not_available` sentinel (tumor-only cohorts carry header-only MSI; see `docs/method-rationale.md`)
+
+## Docs and support
+
+- [`docs/refdata.md`](docs/refdata.md) — portable reference provenance, download/build commands and checksums.
+- [`docs/method-rationale.md`](docs/method-rationale.md) — methodology choices and limitations.
+- [`docs/artifacts.md`](docs/artifacts.md) — full output inventory and cleanup classes.
+- [`docs/cleanup.md`](docs/cleanup.md) — cleanup modes and protected outputs.
+- [`docs/env_policy.md`](docs/env_policy.md) — pixi environment and lock policy.
+- [`CHANGELOG.md`](CHANGELOG.md) — release history.
+- [`docs/internal/`](docs/internal/README.md) — maintainer historical records.
 
 ## License
 
