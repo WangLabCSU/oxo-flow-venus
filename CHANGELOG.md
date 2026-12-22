@@ -9,9 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Heavy-module opt-out gates and header-only report companions.**
-  `run_ecdna`, `run_neoantigen`, `run_ascat` and `run_verifybamid2` (all
-  default `"true"`, preserving the production plan) disable their
-  reference-heavy producers when set to `"false"` via `--arg`;
+  `run_ecdna`, `run_neoantigen`, `run_ascat` and `run_verifybamid2` disable
+  their reference-heavy producers when set to `"false"` via `--arg`.
+  `run_neoantigen` now defaults to `"false"` because its `envs/pvac`
+  environment needs an opt-in local BigMHC checkout; the other three keep
+  the default `"true"` production plan;
   complementary companion rules (`ampliconsuite_notrun`,
   `ascat_cohort_notrun`, `neoantigen_cohort_none`,
   `wgs_verifybamid2_notrun`, and the existing `hla_loh_cohort_none`
@@ -46,7 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   type"), and asserts filter barcodes ⊆ raw barcodes. `scrna_metrics_cohort`
   now routes its inputs by basename (`--inputs`); unknown basenames are
   skipped with a warning instead of aborting the cohort table.
-- **N13 hardening follow-up (review LOW findings).** `scrna_qc_doublet.R` now
+- **N13 hardening follow-up.** `scrna_qc_doublet.R` now
   fails loudly when `cluster.csv` is absent (previously warned and emitted
   zero coverage / NA cosines), rejects empty/NA cluster labels, creates the
   DecontX log directory before running, and logs coverage wording as
@@ -62,19 +64,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   floor aborted every run on smaller shared volumes (e.g. ~170G free) and
   could not be overridden by a profile or `--arg`. Cohorts on large shared
   production volumes can raise both values in their cohort file.
-- **Fleet-conformance: path defaults are now relative placeholders.** Every
-  absolute `/home/data/...` value in `venus.oxoflow [config]` is rewritten to a
-  relative `refdata/<name>` placeholder, and the gated contract is documented
-  in the `[config]` header and README (Reference data (gated contract)).
-  Reason: the community fleet check runs on a runner where `/home/data` does
-  not exist, so the 19 ungated rules that consumed an absolute reference raised
-  E010 (`input file does not exist`) and the fleet status read venus as
-  **failing**. With placeholders the workflow validates/lints/dry-runs clean
-  as cloned (19 fewer errors, +19 benign W020 warnings under the fleet's
-  warnings-accepted policy); the plan is byte-identical (85 nodes). Real runs
-  are unchanged -- each cohort workdir ships its own self-contained
-  `venus.oxoflow` with resolved absolute paths.
-- Cohort-neutrality (audit N4): the repo is no longer tied to one tumor type.
+- **Reference path defaults are relative placeholders.** Every absolute
+  reference path in `venus.oxoflow [config]` is a relative `refdata/<name>`
+  placeholder, so `validate`, `lint` and `dry-run` succeed on a fresh clone
+  without host-specific files; real runs supply references under `refdata/`
+  or override the keys with `--arg` (see README Reference data and
+  docs/refdata.md).
+- Cohort-neutrality: the repo is no longer tied to one tumor type.
   `notes/interpretation.md` was a CRC-specific narrative ("10 CRC patients")
   tracked in the repo **and** read as the `--notes` input of `clinical_report`
   — so any non-CRC workdir's delivered report inherited CRC text. It is now a
@@ -118,7 +114,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   window; adjacent homopolymers/repeats are no longer mis-annotated as STR
   indels. Tests: `tests/test_str_context.py` (`test_repeat_must_overlap_indel_interval`,
   `test_adjacent_repeat_not_attributed`).
-- Independent full-repo audit (accuracy/doc-drift pass):
+- Documentation and accuracy pass:
   - `README.md` license line said "MIT" while the `LICENSE` file, the README
     badge, and `metadata.json` are all Apache-2.0 — corrected to Apache-2.0.
   - `scripts/clinical_cnv.py` emitted an always-empty `notes` column (the
@@ -156,7 +152,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `--normal-id` on `rules/annotation.oxoflow` belongs to `vcf2maf_light.py`).
 
 ### Added
-- Cross-sample contamination QC (N11, audit 20261104): new `rules/qc.oxoflow`
+- Cross-sample contamination QC (VerifyBamID2): new `rules/qc.oxoflow`
   rule `wgs_verifybamid2` (`when = "wildcard.assay == 'wgs'"`) runs VerifyBamID2
   v2.1.0 on the BQSR BAM against the 1000G phase3 100k-marker b38 SVD panel and
   writes `qc/alignqc/{sample}.selfSM` (+ `.Ancestry`). New config keys
@@ -219,7 +215,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (Wildtype/Frameshift), pVACseq MHCflurry prediction, burden report with
   expression filter and honest tumor-only/class-II disclosures
 
-### Changed (20261103 full-repo audit)
+### Changed (2026-11-03 consistency pass)
 - `methods_from_rule_runs` now also declares `report/clinical_cohort.tsv` +
   `report/clinical_therapies_cohort.tsv` as inputs: without them the rule ran
   concurrently with the clinical chain and could snapshot a checkpoint missing
@@ -249,7 +245,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was never implemented). Dead config key `workflow_file` removed.
 
 ### Fixed
-- neoantigen post-audit (independent review): pvacseq input must be the
+- neoantigen follow-up fixes: pvacseq input must be the
   plugin-annotated VCF (pvactools hard-requires FrameshiftSequence/
   WildtypeProtein/TSL CSQ fields); sample_name must match the VCF sample
   column; SpecHLA extract output names and typing outdir nesting;
@@ -424,7 +420,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MSI products protected: `deliver/{pair_id}.msi.tsv` (per-pair clinical
   score) and `msi/reference.list` (cohort-shared msisensor scan, 1–3 h) —
   detection results survive every clean.
-- Second protection wave (independent bioinformatics audit): Picard
+- Second protection wave: Picard
   `dup_metrics.txt`, Mutect2 `.filteringStats.tsv`, and scRNA FastQC HTMLs are
   protected — all are measurement results and/or ingestion inputs of the
   protected MultiQC report (an unprotected input would silently vanish from a
@@ -478,15 +474,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   run starts.
 
 ### Changed
-- Reference layout unified on the host (2026-10-11): all assets physically
-  live under the canonical root `/home/data/reference/` — the dnbc4tools
-  bundle (35 GB) moved from `/home/data/data-resource/` and the ASCAT set
-  (1.8 GB) from `/home/data/wsx/hnzl_data/refdata/` via same-filesystem
-  moves, with compat symlinks left at the old locations. Config strings are
-  deliberately unchanged (rule commands embed them; changing them would
-  stale every fingerprint touching those references), so
-  `scrna_reference`/`scrna_bin`/`ascat_refdir` now resolve through symlinks —
-  documented in `docs/refdata.md` and checked by `scripts/verify_refdata.sh`.
+- Reference layout note (2026-10-11): host-side reference assets were
+  consolidated under one shared reference root, with compatibility symlinks
+  at older paths. The shipped workflow now uses relative `refdata/<name>`
+  placeholders; see `docs/refdata.md` for the portable layout and
+  `scripts/verify_refdata.sh` for verification.
 
 ### Fixed
 - MultiQC aggregation no longer silently drops QC sources (regression of the

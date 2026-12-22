@@ -14,8 +14,10 @@
 #     fingerprint will re-invalidate the rule on every run)
 #
 # Usage:
-#   scripts/bootstrap_envs.sh            # all module envs
+#   scripts/bootstrap_envs.sh            # all default module envs (skips opt-in pvac)
 #   scripts/bootstrap_envs.sh amplicon   # one module (prefix match)
+#   scripts/bootstrap_envs.sh pvac       # opt-in neoantigen env; needs
+#                                        # envs/pvac/refdata/bigmhc_src checkout
 #
 # Requires pixi on PATH (https://pixi.sh).
 set -euo pipefail
@@ -36,6 +38,18 @@ for manifest in "${manifests[@]}"; do
     if [ -n "$want" ] && [[ "$mod" != "$want"* ]]; then
         continue
     fi
+    # pvac is opt-in: its BigMHC dependency is a local checkout, not a
+    # public package. Default all-env bootstrap skips it; request it
+    # explicitly with `scripts/bootstrap_envs.sh pvac` after supplying
+    # envs/pvac/refdata/bigmhc_src (see README Heavy-module gates).
+    if [ "$mod" = "pvac" ] && [ -z "$want" ]; then
+        echo "[bootstrap_envs] pvac: skipped (opt-in; see README Heavy-module gates)"
+        continue
+    fi
+    if [ "$mod" = "pvac" ] && [ ! -d "envs/pvac/refdata/bigmhc_src" ]; then
+        echo "error: envs/pvac/refdata/bigmhc_src is missing; clone griffithlab/bigmhc there and re-run (see docs/refdata.md section 11)" >&2
+        exit 1
+    fi
     if [ -d "envs/$mod/.pixi/envs/default" ]; then
         echo "[bootstrap_envs] $mod: env exists, syncing against lock"
     else
@@ -44,4 +58,4 @@ for manifest in "${manifests[@]}"; do
     pixi install --manifest-path "$manifest"
 done
 
-echo "[bootstrap_envs] done: all module envs match their pixi.lock files"
+echo "[bootstrap_envs] done: selected module envs match their pixi.lock files"

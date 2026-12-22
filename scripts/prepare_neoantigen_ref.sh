@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Neoantigen reference/tools bring-up (venus#31 P0; audit-corrected).
+# Neoantigen reference/tools bring-up (opt-in; see docs/refdata.md section 11).
 #  1. Verify the SpecHLA conda deployment and locate its bundled IMGT db
 #  2. Verify the MHCflurry model cache (models are pre-fetched ONCE with
 #     MHCFLURRY_DATA_DIR pointed at the shared dir; see envs/pvac rule shell)
@@ -11,9 +11,9 @@
 # Idempotent; prints the [config] lines to paste into venus.oxoflow.
 set -euo pipefail
 
-MHCFLURRY_DATA="${MHCFLURRY_DATA:-/home/data/reference/mhcflurry_data}"
-VEP_PLUGINS_DIR="${VEP_PLUGINS_DIR:-/home/data/reference/vep_plugins}"
-DTU_DIR="${DTU_DIR:-/home/data/reference/dtu_mhc}"
+MHCFLURRY_DATA="${MHCFLURRY_DATA:-refdata/mhcflurry_data}"
+VEP_PLUGINS_DIR="${VEP_PLUGINS_DIR:-refdata/vep_plugins}"
+DTU_DIR="${DTU_DIR:-refdata/dtu_mhc}"
 
 echo "== 1. SpecHLA deployment =="
 if ! command -v spechla >/dev/null 2>&1; then
@@ -50,7 +50,7 @@ for pm in Wildtype.pm Frameshift.pm; do
     fi
 done
 
-echo "== 4. DTU tools audit =="
+echo "== 4. DTU tools check =="
 printf "tool\tpresent\tpath\n" > /tmp/neo_tool_status.tsv
 for t in NetMHCpan NetMHCIIpan; do
     p=""

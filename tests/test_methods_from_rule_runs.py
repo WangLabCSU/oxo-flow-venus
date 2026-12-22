@@ -315,8 +315,8 @@ class CommandIdentityScan(unittest.TestCase):
         cmd = ('pixi run --manifest-path envs/vep_perl/pixi.toml bash -c '
                "'set -euo pipefail\n"
                "vep --input_file a.vcf.gz --offline --cache "
-               "--dir_cache /home/data/reference/vep_cache_perl "
-               "--dir_plugins /home/data/reference/vep_plugins "
+               "--dir_cache /ref/vep_cache_perl "
+               "--dir_plugins /ref/vep_plugins "
                "--plugin Wildtype --plugin Frameshift'")
         self.assertEqual(mfr.tool_name(cmd), 'Ensembl VEP (Perl)')
         self.assertIn('McLaren', mfr.citation_for(cmd))
@@ -324,9 +324,9 @@ class CommandIdentityScan(unittest.TestCase):
     def test_vep_rs_resolves_to_vep_rs(self):
         cmd = ('pixi run --manifest-path envs/varcall/pixi.toml bash -c '
                "'set -euo pipefail\n"
-               "/home/data/reference/vep-rs/vep-0.3.1-x86_64-unknown-linux-gnu/"
+               "/ref/vep-rs/vep-0.3.1-x86_64-unknown-linux-gnu/"
                "vep --input_file a.vcf.gz --json_cache "
-               "/home/data/reference/vep_cache --assembly GRCh38'")
+               "/ref/vep_cache --assembly GRCh38'")
         self.assertEqual(mfr.tool_name(cmd), 'vep-rs')
 
     def test_pvacseq_resolves_to_pvactools_not_helper_script(self):

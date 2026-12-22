@@ -17,7 +17,7 @@
 # BEFORE the hla_type_rna rule runs. It is an ops step, not a rule step: a rule
 # cannot depend on its own environment's state.
 #
-# USAGE (on lab-wsx-in, inside a checked-out venus workdir)
+# USAGE (inside a checked-out venus workdir)
 #   cd <workdir> && pixi run --environment arcas bash scripts/prepare_arcas_ref.sh [IMGT_VERSION]
 #
 # ARGUMENT

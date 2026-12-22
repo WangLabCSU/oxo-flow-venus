@@ -6,11 +6,11 @@
 #                 (engine `oxo-flow clean --force`). Delivery/report/ASCAT/CNV/
 #                 MSI products are protected in rules/*.oxoflow and survive.
 #   --mode useless  clean only "useless" scratch (engine temporary=true
-#                 tombstones). LIVE on the cleanup-fixed engine (oxo-flow
-#                 commit a456c796, PR #845); older engines silently keep
-#                 {wildcard} scratch (use --mode all there instead). This
-#                 script refuses to rm manually — manual deletion without
-#                 checkpoint tombstones breaks incremental bookkeeping.
+#                 tombstones). Supported by the tested oxo-flow v0.36.1;
+#                 older engines may silently keep {wildcard} scratch (use
+#                 --mode all there instead). This script refuses to rm
+#                 manually — manual deletion without checkpoint tombstones
+#                 breaks incremental bookkeeping.
 #
 # Usage:
 #   scripts/clean_intermediates.sh                 # preview (dry-run) of --mode all
@@ -34,17 +34,17 @@ while [ $# -gt 0 ]; do
 done
 
 command -v oxo-flow >/dev/null || {
-    echo "oxo-flow not on PATH (server: export PATH=/home/wsx/.cargo/bin:\$PATH)" >&2
+    echo "oxo-flow not on PATH (install the release binary and add it to PATH)" >&2
     exit 1
 }
 
 if [ "$MODE" = "useless" ]; then
     cat <<'EOF'
---mode useless relies on engine `temporary = true` tombstone cleanup, which
-requires the cleanup-fixed engine (oxo-flow commit a456c796, PR #845). Older
-engines SILENTLY NO-OP for wildcard rules (every venus scratch rule has
-{wildcard} outputs). If scratch survives the run, use `--mode all` to
-reclaim it (delivery/report/ASCAT/CNV products stay protected).
+--mode useless relies on engine `temporary = true` tombstone cleanup,
+supported by the tested oxo-flow v0.36.1. Older engines may SILENTLY NO-OP
+for wildcard rules (every venus scratch rule has {wildcard} outputs). If
+scratch survives the run, use `--mode all` to reclaim it (delivery/report/
+ASCAT/CNV products stay protected).
 
 Nothing was deleted.
 EOF

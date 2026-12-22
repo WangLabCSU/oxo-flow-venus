@@ -31,9 +31,9 @@ sample_groups_file = "config/groups.tsv"
 [defaults]
 shell_prelude = "set -euo pipefail"
 
-# Disk-pressure guard (engine PR #845; requires oxo-flow with #843/#844 —
-# commit a456c796 or later, not yet in a release tag). The workdir may sit on
-# a shared volume, so the floor protects the volume, not just this run:
+# Disk-pressure guard (included in the tested/CI-pinned oxo-flow v0.36.1).
+# The workdir may sit on a shared volume, so the floor protects the volume,
+# not just this run:
 #   - free < 100G ("Reclaim"): completed rules' temporary outputs are
 #     tombstoned and unlinked mid-run — protected_output and leaf outputs
 #     are never touched.
@@ -53,11 +53,11 @@ reclaim_free_disk = "100G"
 #
 # Path values below are RELATIVE placeholders rooted at the workdir. They are
 # NOT runnable as shipped: every reference is host-provided and far too large
-# (or site-specific) to commit, which is why the fleet's dry-run/lint check
-# must not assume the files exist. Each cohort ships its own venus.oxoflow
-# whose paths are resolved for that machine — see docs/refdata.md for the full
-# reference inventory, hosts, and rebuild commands, and README "Reference
-# data (gated contract)" for how to point the placeholders at real files.
+# (or site-specific) to commit. validate/lint/dry-run therefore succeed
+# without resolving these paths; a full run needs references supplied under
+# refdata/ or via --arg overrides. See docs/refdata.md for the portable
+# reference inventory, public sources, build commands and checksums, and
+# README "Reference data" for how to point the placeholders at real files.
 # ---------------------------------------------------------------------------
 [config]
 # Reference — GRCh38.d1.vd1 (GDC build; chr-prefixed contigs)
@@ -296,7 +296,7 @@ chromosomes = [
 # Base-recalibration: "true"/"false" (string; tested with when = comparisons).
 # "false" publishes the un-recalibrated markdup BAM under the same bqsr/
 # paths via the companion rule bqsr_passthrough (rules/align.oxoflow), so the
-# full downstream somatic chain stays producible without BQSR (issue #33 N1).
+# full downstream somatic chain stays producible without BQSR.
 # "true" runs the GATK BQSR chain as before. Note the swap invalidates the
 # affected rules' fingerprints (different producing rule behind identical
 # output paths) — the bqsr/{sample}/ products are re-created on next run.
@@ -330,12 +330,14 @@ tumor_only = "false"
 # unchanged; a no-DNA run passes --arg has_dna=false.
 has_dna = "true"
 
-# Optional heavy-module gates (string flags, same convention as run_bqsr;
-# default "true" preserves the existing production plan). Setting one false
-# on a fixture/small host or when the module's reference bundle is absent
-# skips the gated producers and activates header-only companion rules that
-# write the same output paths so the report chain stays resolvable; reports
-# render explicit "not run" statements for disabled modules.
+# Optional heavy-module gates (string flags, same convention as run_bqsr).
+# run_ecdna, run_ascat and run_verifybamid2 default to "true"; run_neoantigen
+# defaults to "false" because its opt-in envs/pvac environment needs a
+# manually supplied BigMHC checkout (see README Heavy-module gates). Setting
+# a gate false skips the gated producers and activates header-only companion
+# rules that write the same output paths so the report chain stays
+# resolvable; reports render explicit "not run" statements for disabled
+# modules.
 #   run_ecdna        AmpliconSuite (rules/ecdna.oxoflow)
 #   run_neoantigen   SpecHLA + VEP plugins + pVACseq/pVACfuse + neoantigen
 #                    reports (rules/neoantigen.oxoflow); also gates the
@@ -344,7 +346,7 @@ has_dna = "true"
 #                    gates hla_loh/hla_loh_cohort that consume its purity table
 #   run_verifybamid2 VerifyBamID2 contamination (rules/qc.oxoflow)
 run_ecdna = "true"
-run_neoantigen = "true"
+run_neoantigen = "false"  # opt-in: set true after setting up envs/pvac + BigMHC
 run_ascat = "true"
 run_verifybamid2 = "true"
 

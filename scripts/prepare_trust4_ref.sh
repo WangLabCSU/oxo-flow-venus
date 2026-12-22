@@ -16,9 +16,9 @@
 #   bcrtcr.fa        (the -f file)
 #   human_IMGT+C.fa  (the --ref file)
 #
-# Usage: TRUST_REF_DIR=/home/data/reference/trust4 bash scripts/prepare_trust4_ref.sh \
-#            /home/data/reference/GRCh38.d1.vd1.fa \
-#            /home/data/reference/gencode_v47/gencode.v47.primary_assembly.annotation.gtf
+# Usage: TRUST_REF_DIR=refdata/trust4 bash scripts/prepare_trust4_ref.sh \
+#            refdata/GRCh38.d1.vd1.fa \
+#            refdata/gencode_v47/gencode.v47.primary_assembly.annotation.gtf
 set -euo pipefail
 
 GENOME_FA="${1:?usage: prepare_trust4_ref.sh <genome.fa> <gencode.gtf>}"

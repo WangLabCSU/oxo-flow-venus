@@ -25,12 +25,12 @@ setuptools = "==75.6.0"
 pyarrow = "==14.0.2"
 # --- immunogenicity / presentation layer (venus#31 P0-1) ---
 # BigMHC_IM (immunogenicity) + BigMHC_EL (presentation), JHU academic license.
-# griffithlab fork ships bigmhc_predict console script + model weights.
-# Installed editable from a server-local checkout (see bigmhc_src) instead of
-# a git pin: the global git insteadOf rewrite (github HTTPS -> SSH) makes any
-# pixi git fetch hang, and the repo is ~2.5 GB of model weights better fetched
-# from a read-only reference tree than re-cloned per env resolve.
-bigmhc = { path = "/home/data/reference/bigmhc_src", editable = true }
+# The griffithlab fork ships the bigmhc_predict console script + model weights.
+# BigMHC is not published as a public wheel: place a checkout of
+# https://github.com/griffithlab/bigmhc at refdata/bigmhc_src (relative to
+# this manifest; see README Heavy-module gates and docs/refdata.md section 11)
+# and regenerate this lock before bootstrapping the opt-in pvac env.
+bigmhc = { path = "refdata/bigmhc_src", editable = true }
 # torch CPU is resolved by the solver; bigmhc needs it at import time.
 torch = "*"
 psutil = "*"
