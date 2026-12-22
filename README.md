@@ -692,7 +692,7 @@ placeholder noting that no model was fit). There is no samtools fallback.
 
 ## Docs and support
 
-- [`docs/refdata.md`](docs/refdata.md) — portable reference provenance, download/build commands and checksums.
+- [`docs/refdata.md`](docs/refdata.md) — portable reference provenance, download/build commands and verification (checksums where upstream publishes them).
 - [`docs/method-rationale.md`](docs/method-rationale.md) — methodology choices and limitations.
 - [`docs/artifacts.md`](docs/artifacts.md) — full output inventory and cleanup classes.
 - [`docs/cleanup.md`](docs/cleanup.md) — cleanup modes and protected outputs.

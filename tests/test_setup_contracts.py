@@ -2,10 +2,10 @@
 """Regression guards for the fresh-clone setup path and portable docs/scripts.
 
 Covers the usability-review follow-ups: README cohort-sheet examples are
-uniform TSV, documented shell scripts carry executable bits, the portable
-reference-preparation scripts work with relative paths from a fresh checkout,
-the BigMHC shim exists and pins its resource flags, and stale provenance/doc
-claims stay fixed.
+uniform TSV, documented executable scripts carry executable bits and valid
+shebangs, the portable reference-preparation scripts work with relative paths
+from a fresh checkout, the BigMHC shim exists and pins its resource flags, and
+stale provenance/doc claims stay fixed.
 
 Run: python3 tests/test_setup_contracts.py   (stdlib only)
 """
@@ -14,6 +14,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -21,6 +22,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
+_SYSTEM_PATH = os.pathsep.join(["/usr/bin", "/bin"])
 
 
 def _write_exec(path, text):
@@ -29,7 +31,7 @@ def _write_exec(path, text):
     os.chmod(path, 0o755)
 
 
-def _isolated_env(sandbox, stubs, extra=None):
+def _isolated_env(sandbox, stubs, extra=None, path=None):
     home = sandbox / "home"
     tmp = sandbox / "tmp"
     home.mkdir(exist_ok=True)
@@ -37,12 +39,29 @@ def _isolated_env(sandbox, stubs, extra=None):
     env = {
         "HOME": str(home),
         "TMPDIR": str(tmp),
-        "PATH": str(stubs) + os.pathsep + os.environ.get("PATH", ""),
+        # Controlled PATH: test stubs + standard POSIX utilities only. Never
+        # append the host PATH, so host-installed tools (e.g. bigmhc_predict,
+        # mhcflurry-downloads) cannot leak into offline sandbox tests.
+        "PATH": path if path is not None else str(stubs) + os.pathsep + _SYSTEM_PATH,
         "LC_ALL": "C",
     }
     if extra:
         env.update(extra)
     return env
+
+
+def _core_bin(sandbox, names=("bash", "dirname")):
+    """Create a minimal PATH directory with only the named system utilities."""
+    core = sandbox / "corebin"
+    core.mkdir(exist_ok=True)
+    for name in names:
+        target = shutil.which(name, path=_SYSTEM_PATH)
+        if target is None:
+            raise unittest.SkipTest(f"required system utility missing: {name}")
+        link = core / name
+        if not link.exists():
+            os.symlink(target, link)
+    return core
 
 
 class ReadmeExamples(unittest.TestCase):
@@ -92,23 +111,33 @@ class DocumentedScripts(unittest.TestCase):
         refs = set()
         docs = [REPO / "README.md"] + sorted((REPO / "docs").glob("*.md"))
         for p in docs:
-            for m in re.findall(r"scripts/[A-Za-z0-9_./-]+\.sh", p.read_text()):
+            for m in re.findall(
+                    r"scripts/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+", p.read_text()):
                 refs.add(m)
         return sorted(refs)
 
     def test_documented_and_all_shell_scripts_are_executable(self):
         scripts = set(self._documented_scripts())
         scripts.update(f"scripts/{p.name}" for p in (REPO / "scripts").glob("*.sh"))
-        self.assertIn("scripts/bootstrap_envs.sh", scripts)
-        self.assertIn("scripts/prepare_clinical_kb.sh", scripts)
-        self.assertIn("scripts/prepare_trust4_ref.sh", scripts)
-        self.assertIn("scripts/prepare_neoantigen_ref.sh", scripts)
-        self.assertIn("scripts/prepare_bigmhc_shim.sh", scripts)
+        for required in ("scripts/annotate_cnv_reference.py",
+                         "scripts/bootstrap_envs.sh",
+                         "scripts/prepare_clinical_kb.sh",
+                         "scripts/prepare_trust4_ref.sh",
+                         "scripts/prepare_neoantigen_ref.sh",
+                         "scripts/prepare_bigmhc_shim.sh"):
+            self.assertIn(required, scripts)
         for rel in sorted(scripts):
             path = REPO / rel
-            self.assertTrue(path.exists(), f"documented script missing: {rel}")
+            self.assertTrue(path.is_file(), f"documented script missing: {rel}")
             mode = path.stat().st_mode
             self.assertTrue(mode & stat.S_IXUSR, f"{rel} is not executable")
+            first = path.read_text().splitlines()[0]
+            if path.suffix == ".py":
+                self.assertIn("python3", first,
+                              f"{rel} shebang must use python3, got {first!r}")
+            elif path.suffix == ".sh":
+                self.assertRegex(first, r"^#!.*\b(?:ba)?sh\b",
+                                 f"{rel} has no shell shebang: {first!r}")
         if (REPO / ".git").exists() and shutil.which("git"):
             for rel in sorted(scripts):
                 out = subprocess.run(
@@ -117,6 +146,26 @@ class DocumentedScripts(unittest.TestCase):
                 if out:
                     self.assertTrue(out.startswith("100755 "),
                                     f"git mode is not 100755 for {rel}: {out[:6]}")
+
+    def test_annotate_cnv_reference_runs_directly_via_python3(self):
+        with tempfile.TemporaryDirectory(prefix="venus-annot-") as td:
+            td = Path(td)
+            sandbox = td / "sb"
+            stubs = sandbox / "bin"
+            sandbox.mkdir(parents=True)
+            stubs.mkdir()
+            args_log = td / "python.args"
+            _write_exec(stubs / "python3", (
+                "#!/bin/sh\n"
+                "printf '%s\\n' \"$@\" > \"$PY_ARGS_LOG\"\n"
+            ))
+            env = _isolated_env(sandbox, stubs, {"PY_ARGS_LOG": str(args_log)})
+            script = REPO / "scripts" / "annotate_cnv_reference.py"
+            p = subprocess.run([str(script), "ref.cnn", "genes.bed"],
+                               env=env, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(args_log.read_text().splitlines(),
+                             [str(script), "ref.cnn", "genes.bed"])
 
     def test_pvacview_command_uses_manifest_path(self):
         readme = (REPO / "README.md").read_text()
@@ -182,6 +231,10 @@ class ClinicalKbPrep(unittest.TestCase):
             stubs = sandbox / "bin"
             sandbox.mkdir(parents=True)
             stubs.mkdir()
+            _write_exec(stubs / "python3", (
+                "#!/bin/sh\n"
+                f"exec \"{sys.executable}\" \"$@\"\n"
+            ))
             log = td / "curl.log"
             _write_exec(stubs / "curl", (
                 "#!/bin/sh\n"
@@ -232,7 +285,8 @@ class ClinicalKbPrep(unittest.TestCase):
             for name in ("REL-2026-10-VariantSummaries.tsv",
                          "REL-2026-10-AcceptedClinicalEvidenceSummaries.tsv",
                          "REL-2026-10-AcceptedAssertionSummaries.tsv",
-                         "clinvar.vcf.gz", "clinvar.chr.vcf.gz", ".civic_tag"):
+                         "clinvar.vcf.gz", "clinvar.chr.vcf.gz",
+                         "clinvar.chr.vcf.gz.tbi", ".civic_tag"):
                 self.assertTrue((kb / name).is_file(), name)
             self.assertEqual((kb / ".civic_tag").read_text(), "REL-2026-10")
             self.assertIn(f'civic_variant_tsv   = "{kb}/REL-2026-10-VariantSummaries.tsv"',
@@ -242,6 +296,10 @@ class ClinicalKbPrep(unittest.TestCase):
             self.assertIn("Update venus.oxoflow [config]", p.stdout)
             # Shared /tmp map file must not be left behind; TMPDIR stays clean.
             self.assertEqual(list((sandbox / "tmp").iterdir()), [])
+            script_text = (REPO / "scripts" /
+                           "prepare_clinical_kb.sh").read_text()
+            self.assertNotIn("/tmp/clinvar_chr_map.txt", script_text)
+            self.assertIn("mktemp", script_text)
 
             # Fast path: second run is a no-op (no curl calls).
             log.unlink()
@@ -275,6 +333,7 @@ class Trust4RefPrep(unittest.TestCase):
             _write_exec(stubs / "perl", (
                 "#!/bin/sh\n"
                 "printf '%s\\n' \"$@\" > \"$PERL_ARGS_LOG\"\n"
+                "pwd -P > \"$PERL_CWD_LOG\"\n"
                 "printf '>HLA-A*01:01\\nACGT\\n'\n"
             ))
             wd = td / "repo"
@@ -290,8 +349,10 @@ class Trust4RefPrep(unittest.TestCase):
             pixi.mkdir()
             (pixi / "BuildDatabaseFa.pl").write_text("stub\n")
             args_log = td / "perl.args"
+            cwd_log = td / "perl.cwd"
             env = _isolated_env(sandbox, stubs, {
                 "PERL_ARGS_LOG": str(args_log),
+                "PERL_CWD_LOG": str(cwd_log),
                 "TRUST_REF_DIR": "refdata/trust4",
                 "PIXI_TRUST4": str(pixi),
             })
@@ -310,6 +371,7 @@ class Trust4RefPrep(unittest.TestCase):
             self.assertEqual(args[2], str((wd / "refdata" /
                                            "gencode.v47.primary_assembly.annotation.gtf").resolve()))
             self.assertEqual(args[3], str(outdir / "bcr_tcr_gene_name.txt"))
+            self.assertEqual(cwd_log.read_text().strip(), str(pixi.resolve()))
             # Nothing written into the pixi env directory (old relative-cd bug).
             self.assertEqual(sorted(x.name for x in pixi.iterdir()),
                              ["BuildDatabaseFa.pl"])
@@ -327,12 +389,20 @@ class NeoantigenRefPrep(unittest.TestCase):
             sandbox.mkdir(parents=True)
             stubs.mkdir()
             _write_exec(stubs / "spechla", "#!/bin/sh\nexit 0\n")
+            mhcflurry_log = td / "mhcflurry.log"
+            _write_exec(stubs / "mhcflurry-downloads", (
+                "#!/bin/sh\n"
+                "printf '%s|%s\\n' \"$*\" \"$MHCFLURRY_DATA_DIR\" "
+                ">> \"$MHCFLURRY_LOG\"\n"
+                "printf 'stub mhcflurry-downloads %s\\n' \"$*\"\n"
+            ))
             wd = td / "repo"
             (wd / "scripts").mkdir(parents=True)
             shutil.copy2(REPO / "scripts" / "prepare_neoantigen_ref.sh",
                          wd / "scripts" / "prepare_neoantigen_ref.sh")
             os.chmod(wd / "scripts" / "prepare_neoantigen_ref.sh", 0o755)
-            env = _isolated_env(sandbox, stubs)
+            env = _isolated_env(sandbox, stubs,
+                                {"MHCFLURRY_LOG": str(mhcflurry_log)})
             p = subprocess.run([str(wd / "scripts" / "prepare_neoantigen_ref.sh")],
                                cwd=wd, env=env, capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stderr)
@@ -350,6 +420,10 @@ class NeoantigenRefPrep(unittest.TestCase):
                 self.assertEqual(printed[key], str(cfg[key]), key)
             self.assertNotIn('neo_predictors = "MHCflurry"\n', p.stdout)
             self.assertIn("PREPARE_NEOANTIGEN_DONE", p.stdout)
+            self.assertEqual(mhcflurry_log.read_text().splitlines(), [
+                "fetch models|refdata/mhcflurry_data",
+                "info|refdata/mhcflurry_data",
+            ])
             self.assertEqual(list((sandbox / "tmp").iterdir()), [],
                              "shared scratch was not cleaned up")
             script_text = (REPO / "scripts" / "prepare_neoantigen_ref.sh").read_text()
@@ -383,16 +457,19 @@ class BigMhcShim(unittest.TestCase):
             shim = wd / "refdata" / "bin" / "bigmhc_predict"
             self.assertTrue(shim.is_file())
             self.assertTrue(os.access(shim, os.X_OK))
+            corebin = _core_bin(sandbox, ("bash", "dirname"))
             env2 = dict(env)
-            env2["PATH"] = str(shim.parent) + os.pathsep + str(real_bin) + \
-                os.pathsep + env["PATH"]
+            env2["PATH"] = os.pathsep.join(
+                [str(shim.parent), str(real_bin), str(corebin)])
             q = subprocess.run([str(shim), "-m", "EL", "--input", "pep.tsv"],
                                env=env2, capture_output=True, text=True)
             self.assertEqual(q.returncode, 0, q.stderr)
             self.assertEqual(args_log.read_text().splitlines(),
                              ["-m", "EL", "--input", "pep.tsv", "-j", "4", "-b", "2048"])
-            env3 = dict(env2)
-            env3["PATH"] = str(shim.parent) + os.pathsep + env["PATH"]
+            # Fail-closed PATH contains only the shim dir + core utilities:
+            # no host PATH, so a host bigmhc_predict cannot satisfy the lookup.
+            env3 = dict(env)
+            env3["PATH"] = os.pathsep.join([str(shim.parent), str(corebin)])
             r = subprocess.run([str(shim), "-m", "EL"], env=env3,
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 127)
