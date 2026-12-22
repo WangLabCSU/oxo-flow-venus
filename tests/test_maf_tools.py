@@ -206,6 +206,90 @@ class Vcf2mafEndToEnd(unittest.TestCase):
             self.assertEqual(rows, [])
             self.assertIn("wrote 0 variants", proc.stderr)
 
+    def test_multiallelic_snv_splits_per_alt_csq_and_ad(self):
+        # Mutect2 keeps two ALT alleles in one record; the MAF must carry two
+        # rows with the CSQ matched by Allele and AD/DP remapped per allele.
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (
+                "chr1\t100\trs55\tA\tG,T\t.\tPASS\t"
+                "CSQ=T|stop_gained|GENE1|ENST1|c.2A>T|p.K2*,"
+                "G|missense_variant|GENE1|ENST1|c.1A>G|p.M1V\t"
+                "GT:DP:AD\t0/1:120:110,5,5\t1/2:100:60,25,15\n")
+            rows, proc = run_vcf2maf(tmp, body)
+            self.assertEqual(len(rows), 2)
+            self.assertIn("wrote 2 variants", proc.stderr)
+            g, t = rows
+            # ALT G: missense (second CSQ entry matched by Allele, not first)
+            self.assertEqual(g["Tumor_Seq_Allele2"], "G")
+            self.assertEqual(g["Reference_Allele"], "A")
+            self.assertEqual(g["Variant_Type"], "SNP")
+            self.assertEqual(g["Hugo_Symbol"], "GENE1")
+            self.assertEqual(g["Variant_Classification"], "Missense_Mutation")
+            self.assertEqual(g["HGVSc"], "c.1A>G")
+            self.assertEqual(g["HGVSp"], "p.M1V")
+            self.assertEqual(g["t_depth"], "100")
+            self.assertEqual(g["t_ref_count"], "60")
+            self.assertEqual(g["t_alt_count"], "25")
+            self.assertEqual(g["t_vaf"], "0.2500")
+            self.assertEqual(g["n_ref_count"], "110")
+            self.assertEqual(g["n_alt_count"], "5")
+            # ALT T: stop_gained with its own AD slot/VAF (not the first CSQ)
+            self.assertEqual(t["Tumor_Seq_Allele2"], "T")
+            self.assertEqual(t["Variant_Classification"], "Nonsense_Mutation")
+            self.assertEqual(t["HGVSc"], "c.2A>T")
+            self.assertEqual(t["HGVSp"], "p.K2*")
+            self.assertEqual(t["t_ref_count"], "60")
+            self.assertEqual(t["t_alt_count"], "15")
+            self.assertEqual(t["t_vaf"], "0.1500")
+            self.assertEqual(t["n_alt_count"], "5")
+
+    def test_multiallelic_snv_plus_indel_reversed_csq_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (
+                "chr2\t200\t.\tA\tG,ATG\t.\tPASS\t"
+                "CSQ=ATG|frameshift_variant|INSGENE|ENST2|c.2_4insTG|p.L2ins,"
+                "G|missense_variant|SNPGENE|ENST1|c.1A>G|p.M1V\t"
+                "GT:DP:AD\t0/0:90:80,10,0\t1/2:100:50,20,30\n")
+            rows, proc = run_vcf2maf(tmp, body)
+            self.assertEqual(len(rows), 2)
+            snp, ins = rows
+            self.assertEqual(snp["Tumor_Seq_Allele2"], "G")
+            self.assertEqual(snp["Variant_Type"], "SNP")
+            self.assertEqual(snp["Variant_Classification"], "Missense_Mutation")
+            self.assertEqual(snp["Hugo_Symbol"], "SNPGENE")
+            self.assertEqual(snp["Start_Position"], "200")
+            self.assertEqual(snp["t_alt_count"], "20")
+            self.assertEqual(snp["t_vaf"], "0.2000")
+            self.assertEqual(ins["Tumor_Seq_Allele2"], "TG")
+            self.assertEqual(ins["Reference_Allele"], "-")
+            self.assertEqual(ins["Variant_Type"], "INS")
+            self.assertEqual(ins["Variant_Classification"], "Frame_Shift_Ins")
+            self.assertEqual(ins["Hugo_Symbol"], "INSGENE")
+            self.assertEqual(ins["Start_Position"], "201")
+            self.assertEqual(ins["End_Position"], "201")
+            self.assertEqual(ins["t_alt_count"], "30")
+            self.assertEqual(ins["t_vaf"], "0.3000")
+
+    def test_select_csq_and_ad_helpers(self):
+        entries = [
+            {"Allele": "T", "SYMBOL": "Tgene"},
+            {"Allele": "G", "SYMBOL": "Ggene"},
+        ]
+        self.assertEqual(
+            v2m.select_csq_for_alt(entries, "G", 0, ["G", "T"])["SYMBOL"], "Ggene")
+        self.assertEqual(
+            v2m.select_csq_for_alt(entries, "A", 1, ["G", "A"]), {})
+        # single ALT keeps the legacy first-entry fallback
+        self.assertEqual(
+            v2m.select_csq_for_alt(entries, "XYZ", 0, ["XYZ"])["SYMBOL"], "Tgene")
+        # no Allele subfield + matching counts -> positional
+        no_allele = [{"SYMBOL": "G0"}, {"SYMBOL": "T1"}]
+        self.assertEqual(
+            v2m.select_csq_for_alt(no_allele, "T", 1, ["G", "T"])["SYMBOL"], "T1")
+        # multiallelic AD remap; short AD is refused instead of misread
+        self.assertEqual(v2m.ad_of({"AD": "60,25,15"}, 1, 2), ("60", "15"))
+        self.assertEqual(v2m.ad_of({"AD": "70,30"}, 1, 2), ("", ""))
+
 
 class TmbHelpers(unittest.TestCase):
     def test_merge_bed_overlaps_and_bookends(self):

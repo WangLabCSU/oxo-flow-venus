@@ -119,6 +119,20 @@ labeled as such in delivery.
 ## 6. Variant annotation — vep-rs (VEP, GRCh38 cache v113)
 
 **What.** Functional consequence annotation of the delivered VCF/MAF.
+Multiallelic Mutect2 records remain multiallelic in the delivered VCF (the
+upstream call format) but are expanded per ALT allele in the MAF and clinical
+evidence outputs: CSQ entries are matched by their `Allele` subfield and
+FORMAT/AD/AF (plus gnomAD INFO/AF) are remapped per ALT so no allele inherits
+another allele's consequence or allele fraction. ClinVar fields written at
+record level by `bcftools annotate` (`ID`/`INFO/CLNSIG`) cannot be attributed
+to one ALT of a multiallelic record, so `clinical_tier.py` applies record-level
+fields only to single-ALT records and never uses the shared record ID as a
+per-ALT CIViC bridge. Explicit allele-specific `INFO/CLNSIG` Number=A/R
+vectors are mapped per ALT by exact length for every record, including
+single-ALT records (Number=R carries REF and ALT; only the ALT value is used;
+wrong-length or missing `.` entries fail closed), so multiallelic records stay
+ClinVar-blank unless the annotation is allele-specific (fail-closed, avoiding
+cross-allele clinical evidence and germline-screen flags).
 
 **Why.** VEP's consequence model is the community reference used by COSMIC,
 ClinVar and dbNSFP integrations. The Rust re-implementation (vep-rs 0.3.1)

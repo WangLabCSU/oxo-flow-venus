@@ -84,6 +84,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs/method-rationale.md` are reworded to their cohort-neutral intent.
 
 ### Fixed
+- Multiallelic Mutect2 somatic records are split per ALT in delivery/clinical
+  outputs: `vcf2maf_light.py` emits one MAF row per ALT with CSQ selected by
+  its `Allele` subfield and FORMAT/AD remapped per ALT (`AD[0]` ref,
+  `AD[i+1]` ALT i; per-allele t_ref_count/t_alt_count/t_vaf), and
+  `clinical_tier.py` emits one evidence row per ALT with per-ALT
+  consequence/HGVSp, FORMAT/AF or AD fallback VAF, gnomAD INFO/AF and
+  coordinate match. Previously a multiallelic `A>G,T` record produced one
+  corrupted MAF row (comma-joined ALT, first CSQ only) and tiered only the
+  first ALT. Tests: `tests/test_maf_tools.py` and
+  `tests/test_clinical_tier.py` (`MultiallelicRegression`).
+- Multiallelic ClinVar attribution in `scripts/clinical_tier.py` is now
+  allele-aware and fail-closed: record-level `ID`/`INFO/CLNSIG` written by
+  `bcftools annotate` is applied only to single-ALT records (never copied to
+  every ALT or used as a per-ALT CIViC bridge); explicit allele-specific
+  `INFO/CLNSIG` Number=A/R vectors are mapped per ALT by exact length for all
+  records, including single-ALT (Number=R carries REF and ALT; only the ALT
+  value is used), with wrong-length or missing (`.`) entries failing closed.
+  Prevents the reproduced `G>A,T` case where a TP53 R175P ALT inherited an
+  EGFR L858R ClinVar/CIViC Tier I call and germline-screen count, and the
+  single-ALT `Number=R` case where REF/missing values were joined into the ALT
+  significance. Tests:
+  `tests/test_clinical_tier.py` (`test_multiallelic_record_level_clinvar_not_attributed`,
+  `test_multiallelic_allele_specific_clnsig_supported`,
+  `test_multiallelic_number_r_clnsig_supported`,
+  `test_single_alt_vector_clnsig_supported`,
+  `test_single_alt_clinvar_record_keeps_legacy_attribution`,
+  `test_clinvar_helpers_fail_closed`,
+  `test_multiallelic_clinvar_mutation_self_test`,
+  `test_single_alt_vector_clnsig_mutation_self_test`).
+- `scripts/str_context.py` `best_repeat` now requires the tandem-repeat run to
+  overlap the indel interval instead of accepting any repeat in the ±15 bp
+  window; adjacent homopolymers/repeats are no longer mis-annotated as STR
+  indels. Tests: `tests/test_str_context.py` (`test_repeat_must_overlap_indel_interval`,
+  `test_adjacent_repeat_not_attributed`).
 - Independent full-repo audit (accuracy/doc-drift pass):
   - `README.md` license line said "MIT" while the `LICENSE` file, the README
     badge, and `metadata.json` are all Apache-2.0 — corrected to Apache-2.0.

@@ -3,7 +3,8 @@
 
 For each indel row (Variant_Type DEL or INS) in a MAF, a reference window
 [start-15, end+15] (1-based inclusive) is fetched and scanned for the
-shortest tandem-repeat unit whose periodic run covers the locus:
+shortest tandem-repeat unit whose periodic run overlaps the indel interval
+[start, end]:
 
   unit length 1, run >= 4 identical bases   -> mononucleotide (homopolymer)
   unit length 2, run >= 4 units (8 bases)   -> dinucleotide
@@ -11,7 +12,8 @@ shortest tandem-repeat unit whose periodic run covers the locus:
   none of the above                         -> non-STR (unit_len = 0)
 
 The "periodic run" is the longest stretch of consecutive period-u repeats
-found anywhere in the window (all offsets scanned). Shortest qualifying unit
+overlapping the indel locus (all window offsets scanned; repeats that only
+appear elsewhere in the ±15 bp window are ignored). Shortest qualifying unit
 wins, so homopolymers are never re-counted as longer repeats.
 
 Reference access is pure Python via the FASTA .fai index (no samtools needed;
@@ -39,18 +41,26 @@ from collections import Counter
 WINDOWS = {1: 4, 2: 8}  # unit length -> minimum run in bases; u>=3 uses 3 units
 
 
-def best_repeat(w):
-    """Return (unit_len, unit_seq, run_bases) for the shortest qualifying unit."""
+def best_repeat(w, indel_start=0, indel_end=None):
+    """Return (unit_len, unit_seq, run_bases) for the shortest qualifying unit.
+
+    Only runs overlapping the half-open 0-based indel interval
+    [indel_start, indel_end) inside w are eligible; a repeat elsewhere in the
+    ±15 bp window must not be attributed to an adjacent indel. Defaults span
+    the whole window (direct callers / tests).
+    """
     n = len(w)
+    if indel_end is None:
+        indel_end = n
     for u in range(1, 7):
         need = WINDOWS.get(u, 3 * u)
         top, topu = 0, ""
-        for i in range(0, n - 2 * u + 1):
+        for i in range(0, n - u + 1):
             unit = w[i:i + u]
             j = i
             while j + u <= n and w[j:j + u] == unit:
                 j += u
-            if j - i > top:
+            if j - i > top and i < indel_end and j > indel_start:
                 top, topu = j - i, unit
         if top >= need:
             return u, topu, top
@@ -97,8 +107,14 @@ def annotate(path, fa):
     out_rows = []
     for r in maf_indels(path):
         s, e = int(r["Start_Position"]), int(r["End_Position"])
-        w = fa.fetch(r["Chromosome"], s - 15, e + 15)
-        ul, us, rb = (0, "", 0) if len(w) < 8 else best_repeat(w)
+        w_start = max(1, s - 15)
+        w = fa.fetch(r["Chromosome"], w_start, e + 15)
+        if len(w) < 8:
+            ul, us, rb = 0, "", 0
+        else:
+            # Offsets of the indel interval inside the (possibly edge-clamped)
+            # window; repeats elsewhere in the ±15 bp window do not qualify.
+            ul, us, rb = best_repeat(w, s - w_start, e - w_start + 1)
         counts[ul] += 1
         out_rows.append([r["Chromosome"], s, e, r["Variant_Type"], ul, us, rb])
     return os.path.basename(path).replace(".maf", ""), counts, out_rows

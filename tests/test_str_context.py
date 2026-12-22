@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Offline tests for str_context (issue #33 N9).
 
-Covers best_repeat shortest-unit precedence and per-length run thresholds,
-.fai random-access FASTA fetch (line-wrapped FASTA, contig-edge clamping,
+Covers best_repeat shortest-unit precedence, per-length run thresholds and
+overlap with the indel interval (adjacent window repeats rejected), .fai
+random-access FASTA fetch (line-wrapped FASTA, contig-edge clamping,
 unknown contig), maf_indels filtering (SNP skipped, comment lines ignored),
 annotate window clipping at contig start, and CLI end-to-end (summary
 lines + per-sample TSV; header-only TSV for an indel-free MAF).
@@ -77,6 +78,22 @@ class BestRepeat(unittest.TestCase):
         self.assertEqual(sc.best_repeat("CATTTGATTTTTGA"), (1, "T", 5))
         self.assertEqual(sc.best_repeat("ACGTTGCAGT"[:4] + "GC"), (0, "", 0))
 
+    def test_repeat_must_overlap_indel_interval(self):
+        # Audit reproduction: homopolymers at both ends of the ±15 bp window
+        # must not be attributed to an indel sitting on the lone T between them.
+        w = "AAAAAAAACCCCCCCCCCCCCCTGGGGGGGG"
+        self.assertEqual(sc.best_repeat(w, 22, 23), (0, "", 0))
+        # The same window IS an STR when the indel interval overlaps a run.
+        self.assertEqual(sc.best_repeat(w, 9, 11), (1, "C", 14))
+        self.assertEqual(sc.best_repeat(w, 25, 27), (1, "G", 8))
+        # Adjacent homopolymers: an indel inside the G run is not a T repeat.
+        self.assertEqual(sc.best_repeat("TTTTTTGGGGGGGG", 8, 10), (1, "G", 8))
+        self.assertEqual(sc.best_repeat("TTTTTTGGGGGGGG", 3, 5), (1, "T", 6))
+        # Dinucleotide overlap.
+        self.assertEqual(sc.best_repeat("CCCCATATATATGGGG", 6, 8), (2, "AT", 8))
+        # Half-open boundary: the C run ends where the indel begins.
+        self.assertEqual(sc.best_repeat("CCCCCCCCTGTG", 8, 10), (0, "", 0))
+
 
 class FastaReader(unittest.TestCase):
     def test_fetch_wrapped_fasta_and_clamping(self):
@@ -102,13 +119,26 @@ class IndelAnnotate(unittest.TestCase):
             # 63-64 DEL: mono T run (61-66)
             self.assertEqual(rows[0][:4], ["chr1", 63, 64, "DEL"])
             self.assertEqual(rows[0][4:], [1, "T", 6])
-            # 73-74 DEL: window 58..89 still contains the T run -> unit 1
-            self.assertEqual(rows[1][4], 1)
-            # 88 INS: window 73..103 has (AT)x5 (86-95) -> di unit
-            self.assertEqual(rows[2][4], 2)
-            self.assertEqual(rows[2][5], "AT")
+            # 73-74 DEL: lies inside (CAG)x4 (70-81); the T run at 61-66 is
+            # elsewhere in the window and must not win as a shorter unit.
+            self.assertEqual(rows[1][4:], [3, "CAG", 12])
+            # 88 INS: window 73..103 has (AT)x5 (84-93) overlapping 88 -> di
+            self.assertEqual(rows[2][4:], [2, "AT", 10])
             # 4 INS: clipped window has no qualifying repeat
             self.assertEqual(rows[3][4:], [0, "", 0])
+
+    def test_adjacent_repeat_not_attributed(self):
+        # Position 67 sits between the T run (61-66) and the CAG run (70-81);
+        # both lie in the ±15 bp window but neither overlaps this indel.
+        with tempfile.TemporaryDirectory() as td:
+            fa = write_fasta(td)
+            maf = write_maf(td, rows=[["G6", "chr1", 67, 67, "G", "GT", "INS"]],
+                            name="Pt03.maf")
+            sample, counts, rows = sc.annotate(maf, sc.Fasta(fa))
+            self.assertEqual(sample, "Pt03")
+            self.assertEqual(rows[0][4:], [0, "", 0])
+            self.assertEqual(counts[0], 1)
+            self.assertEqual(sum(counts.values()), 1)
 
     def test_indel_free_and_snp_only_maf(self):
         with tempfile.TemporaryDirectory() as td:
@@ -136,10 +166,10 @@ class StrContextCli(unittest.TestCase):
                 capture_output=True, text=True)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             out = proc.stdout
-            self.assertIn("[Pt01] indels=4 STR_annotated=3 (75.0%) mono=2 di=1 "
-                          "longer=0 nonSTR=1", out)
+            self.assertIn("[Pt01] indels=4 STR_annotated=3 (75.0%) mono=1 di=1 "
+                          "longer=1 nonSTR=1", out)
             self.assertIn("[Pt02] indels=1 STR_annotated=1 (100.0%)", out)
-            self.assertIn("[Pt01] mono share of annotated: 66.7%", out)
+            self.assertIn("[Pt01] mono share of annotated: 33.3%", out)
             self.assertIn("[Pt02] mono share of annotated: 100.0%", out)
 
             with open(os.path.join(outdir, "Pt01.str.tsv")) as fh:
@@ -149,6 +179,8 @@ class StrContextCli(unittest.TestCase):
                 ["Chromosome", "Start_Position", "End_Position",
                  "Variant_Type", "Unit_Length", "Unit_Seq", "Run_Bases"])
             self.assertEqual(len(lines), 5)
+            self.assertEqual(lines[2].split("\t")[:7],
+                             ["chr1", "73", "74", "DEL", "3", "CAG", "12"])
             self.assertEqual(lines[3].split("\t")[:5],
                              ["chr1", "88", "88", "INS", "2"])
             with open(os.path.join(outdir, "Pt02.str.tsv")) as fh:

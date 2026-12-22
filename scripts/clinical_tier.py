@@ -16,7 +16,22 @@ AMP tiers follow the VICC meta-knowledgebase mapping (Wagner et al., Nat Genet
 otherwise evidence level A->Tier I-A, B->I-B, C->II-C, D->II-D, E->III;
 benign-only assertion -> Tier IV; unmatched protein-altering -> Tier III.
 
-Output: long TSV, one row per protein-altering or KB-matched PASS variant.
+Output: long TSV, one row per protein-altering or KB-matched PASS variant
+allele. Multiallelic Mutect2 records are expanded per ALT allele: CSQ entries
+are matched by their `Allele` subfield (single-ALT records keep the legacy
+first-entry fallback), FORMAT/AF and FORMAT/AD (Number=R) plus INFO/AF
+(gnomAD, Number=A) are remapped per ALT, and coordinate matching uses that
+ALT allele — so every ALT is tiered from its own consequence and allele
+fraction. Explicit allele-specific ClinVar `INFO/CLNSIG` vectors (header
+`Number=A` or `R` with the exact expected length) are mapped per ALT for every
+record, including single-ALT records (`Number=R` carries REF and ALT; only the
+ALT value is used), with wrong-length or missing (`.`) entries failing closed.
+ClinVar `ID`/`INFO/CLNSIG` added by `bcftools annotate` are record-level
+(a ClinVar record matching one ALT annotates the whole multiallelic record), so
+record-level attribution applies only to single-ALT records: on multi-ALT
+records the record ID is not used as a CIViC bridge and non-vector `CLNSIG` is
+dropped — fail closed, never copy another ALT's ClinVar evidence or tier onto
+an unmatched ALT.
 Match precedence: (1) exact protein key, (2) ClinVar VariationID bridge,
 (3) GRCh38 coordinate equality, (4) AA-interval overlap for in-frame
 indels/delins/dups (issue #30): query HGVSp and CIViC variant names /
@@ -360,13 +375,148 @@ def csq_field_names(vcf):
     return []
 
 
-def csq_pick(csq_raw, fields):
-    """First CSQ entry (--pick) as a dict keyed by subfield name."""
+def csq_entries(csq_raw, fields):
+    """All CSQ entries as dicts keyed by subfield name."""
     if csq_raw is None:
+        return []
+    if isinstance(csq_raw, (list, tuple)):
+        items = list(csq_raw)
+    else:
+        items = str(csq_raw).split(",")
+    entries = []
+    for item in items:
+        s = str(item)
+        if not s:
+            continue
+        entries.append(dict(zip(fields, s.split("|"))))
+    return entries
+
+
+def csq_pick(csq_raw, fields, alt=None, alt_index=0, alts=None):
+    """Pick the CSQ entry for one ALT allele (same contract as vcf2maf_light).
+
+    Match the `Allele` subfield against the ALT so a multiallelic record
+    cannot take another allele's consequence. Single-ALT records keep the
+    legacy first-entry fallback; multi-ALT records without an Allele subfield
+    pair entries by ALT order only when the counts match."""
+    entries = csq_entries(csq_raw, fields)
+    if not entries:
         return None
-    first = csq_raw[0] if isinstance(csq_raw, (list, tuple)) else csq_raw
-    parts = str(first).split("|")
-    return dict(zip(fields, parts))
+    alts = list(alts) if alts is not None else ([alt] if alt else [])
+    if alt is None and alts:
+        alt = alts[0]
+    norm_alt = str(alt or "").strip().upper()
+    for entry in entries:
+        if entry.get("Allele", "").strip().upper() == norm_alt:
+            return entry
+    if len(alts) <= 1:
+        return entries[0]
+    if not any(e.get("Allele", "").strip() for e in entries) and len(entries) == len(alts):
+        return entries[alt_index]
+    return None
+
+
+def allele_value(seq, alt_index, n_alts):
+    """Per-ALT Number=A field value; None when it cannot be mapped safely."""
+    if seq is None or seq == () or seq == "":
+        return None
+    if isinstance(seq, (list, tuple)):
+        if len(seq) == 0:
+            return None
+        if len(seq) == n_alts:
+            return seq[alt_index]
+        if n_alts == 1:
+            return seq[0]
+        if len(seq) > n_alts:
+            return seq[alt_index]
+        return None
+    return seq
+
+
+def ad_vaf(ad, alt_index, n_alts):
+    """Per-ALT VAF from FORMAT/AD (Number=R): alt_i / sum(AD)."""
+    if not ad:
+        return None
+    vals = []
+    for value in ad:
+        if value is None:
+            return None
+        try:
+            vals.append(int(value))
+        except (TypeError, ValueError):
+            return None
+    if len(vals) < 2:
+        return None
+    if n_alts == 1:
+        alt_count = vals[1]
+    elif len(vals) >= n_alts + 1:
+        alt_count = vals[alt_index + 1]
+    else:
+        return None
+    total = sum(vals)
+    return (alt_count / total) if total > 0 else None
+
+
+def clinvar_id_for_alt(rec, n_alts):
+    """Return the ClinVar variation ID attributable to the record/ALT.
+
+    ``bcftools annotate -c ID`` writes the ID at record level; on a
+    multiallelic record a ClinVar entry matching one ALT annotates the whole
+    record, so the ID cannot be attributed to a specific ALT without guessing.
+    Only single-ALT records keep the legacy ClinVar ID bridge."""
+    if n_alts != 1 or not rec.id:
+        return ""
+    return str(rec.id)
+
+
+def clinvar_sig_for_alt(rec, alt_index, n_alts, info_number):
+    """Return CLNSIG attributable to one ALT (allele-aware, fail closed).
+
+    An explicitly allele-specific INFO vector (header Number=A or R with the
+    exact expected length) is mapped per ALT for every record, including
+    single-ALT records; Number=R carries REF then ALT, so only the ALT value is
+    used. Wrong-length or missing (.) vector entries fail closed. Only
+    non-vector record-level values on a single-ALT record use the legacy
+    fallback; record-level values on multi-ALT records are dropped rather than
+    copied onto every ALT.
+    """
+    raw = rec.info.get("CLNSIG")
+    if raw is None:
+        return ""
+    number = str(info_number or "").upper()
+    values = list(raw) if isinstance(raw, (list, tuple)) else [raw]
+    if number == "A":
+        if len(values) != n_alts:
+            return ""
+        value = values[alt_index]
+    elif number == "R":
+        if len(values) != n_alts + 1:
+            return ""
+        value = values[alt_index + 1]
+    elif n_alts == 1:
+        # pysam returns a scalar str for Number=1 String INFO and a tuple for
+        # Number=.; join tuples with ';' rather than iterating characters
+        # ("Pathogenic" -> "P;a;t;h;o;g;e;n;i;c", audit M1).
+        if isinstance(raw, str):
+            return raw
+        return ";".join(raw) if raw else ""
+    else:
+        return ""
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        parts = []
+        for item in value:
+            if item is None:
+                continue
+            text = str(item)
+            if text in ("", "."):
+                continue
+            parts.append(text)
+        value = ";".join(parts)
+    else:
+        value = str(value)
+    return "" if value in ("", ".") else value
 
 
 def main():
@@ -404,115 +554,137 @@ def main():
     else:
         sample = _samples[0] if _samples else ""
 
+    clinvar_info = vcf.header.info.get("CLNSIG")
+    clnsig_number = (
+        ""
+        if clinvar_info is None or getattr(clinvar_info, "number", None) is None
+        else str(clinvar_info.number)
+    )
     rows = []
     for rec in vcf.fetch():
-        c = csq_pick(rec.info.get("CSQ"), fields)
-        if not c:
+        csq_raw = rec.info.get("CSQ")
+        entries = csq_entries(csq_raw, fields)
+        if not entries:
             continue
-        cons = c.get("Consequence", "")
-        if not cons or not CODE_KEEP.intersection(cons.split("&")):
+        alts = list(rec.alts) if rec.alts else []
+        if not alts:
             continue
-        gene = c.get("SYMBOL", "")
-        hgvsp_raw = c.get("HGVSp", "")
-        hgvsp = norm_hgvsp_core(hgvsp_raw)
-        vaf, dp = "", ""
+        n_alts = len(alts)
         smp = rec.samples.get(sample, {}) if sample else {}
-        af = smp.get("AF")
-        if af not in (None, ()):
-            vaf = round(float(af[0]), 4)
-        else:
-            ad = smp.get("AD")
-            if ad and len(ad) == 2 and sum(ad) > 0:
-                vaf = round(ad[1] / sum(ad), 4)
-        if smp.get("DP"):
-            dp = int(smp["DP"])
-        gaf = rec.info.get("AF")
-        gnomad_af = round(float(gaf[0]), 6) if gaf not in (None, ()) else ""
-        clinvar_id = str(rec.id) if rec.id else ""
-        # pysam returns a scalar str for single-value String INFO fields
-        # (ClinVar's CLNSIG has Number=.) — joining that char-by-char corrupts
-        # the value ("Pathogenic" -> "P;a;t;h;o;g;e;n;i;c") and silently breaks
-        # the germline screen downstream (audit M1).
-        _sig = rec.info.get("CLNSIG")
-        clinvar_sig = _sig if isinstance(_sig, str) else (";".join(_sig) if _sig else "")
+        dp = int(smp["DP"]) if smp.get("DP") else ""
+        # Record-level ClinVar ID/CLNSIG from bcftools annotate cannot be
+        # attributed to a specific ALT on a multiallelic record; fail closed
+        # (single-ALT records keep the legacy record-level behaviour).
+        clinvar_id = clinvar_id_for_alt(rec, n_alts)
+        gaf_raw = rec.info.get("AF")
 
-        vid = basis = None
-        matched_vids = []
-        hit = by_protein.get((gene.upper(), hgvsp)) if hgvsp else None
-        if hit:
-            vid, basis = hit[0], f"protein:{gene}:{hgvsp}"
-            matched_vids = hit
-        elif clinvar_id and clinvar_id in by_clinvar:
-            vid = by_clinvar[clinvar_id][0]
-            basis = f"clinvar:{clinvar_id}"
-            matched_vids = by_clinvar[clinvar_id]
-        elif (rec.chrom.removeprefix("chr"), str(rec.pos), rec.ref, rec.alts[0]) in by_coord:
-            ckey = (rec.chrom.removeprefix("chr"), str(rec.pos), rec.ref, rec.alts[0])
-            vid = by_coord[ckey][0]
-            basis = "grch38_coord"
-            matched_vids = by_coord[ckey]
-        else:
-            # issue #30: in-frame indel/delins/dup — match by AA-interval
-            # overlap (same op class); nearest-interval candidate wins.
-            # Audit M6: require the overlap to cover >=50% of the LONGER
-            # interval so edge-grazing candidates cannot inherit a hotspot's
-            # tier/therapy mapping.
-            qiv = parse_p_interval(hgvsp_raw)
-            if qiv:
-                qop, qs, qe = qiv
-                qlen = qe - qs + 1
-                cands = []
-                for cs_, ce_, vid_ in by_interval.get((gene.upper(), qop), []):
-                    if cs_ > qe or ce_ < qs:
-                        continue
-                    ov = min(qe, ce_) - max(qs, cs_) + 1
-                    if ov * 2 >= max(qlen, ce_ - cs_ + 1):
-                        cands.append((cs_, ce_, vid_))
-                if cands:
-                    cands.sort(key=lambda t: (abs(t[0] - qs) + abs(t[1] - qe), str(t[2])))
-                    cs, ce, vid = cands[0]
-                    basis = f"interval:{qop}:{cs}-{ce}"
-                    matched_vids = [v for c1, c2, v in cands if (c1, c2) == (cs, ce)]
-        base = {
-            "chrom": rec.chrom, "pos": rec.pos, "ref": rec.ref, "alt": rec.alts[0],
-            "gene": gene,
-            "hgvsp": hgvsp or hgvsp_display(hgvsp_raw),
-            "consequence": cons, "tumor_vaf": vaf,
-            "tumor_dp": dp, "gnomad_af": gnomad_af, "clinvar_id": clinvar_id,
-            "clinvar_sig": clinvar_sig, "kb_tag": args.kb_tag,
-        }
-        if vid is None:
-            if not base["hgvsp"]:
-                if not cons.startswith("splice") and cons != "transcript_ablation":
-                    continue  # no protein change, no KB match, no mechanism note
+        for alt_index, alt in enumerate(alts):
+            c = csq_pick(csq_raw, fields, alt=alt, alt_index=alt_index, alts=alts)
+            if not c:
+                continue
+            cons = c.get("Consequence", "")
+            if not cons or not CODE_KEEP.intersection(cons.split("&")):
+                continue
+            gene = c.get("SYMBOL", "")
+            hgvsp_raw = c.get("HGVSp", "")
+            hgvsp = norm_hgvsp_core(hgvsp_raw)
+            clinvar_sig = clinvar_sig_for_alt(rec, alt_index, n_alts, clnsig_number)
+            vaf = None
+            af = allele_value(smp.get("AF"), alt_index, n_alts)
+            if af is not None:
+                try:
+                    vaf = round(float(af), 4)
+                except (TypeError, ValueError):
+                    vaf = None
+            if vaf is None:
+                fallback = ad_vaf(smp.get("AD"), alt_index, n_alts)
+                if fallback is not None:
+                    vaf = round(fallback, 4)
+            if vaf is None:
+                vaf = ""
+            gaf = allele_value(gaf_raw, alt_index, n_alts)
+            try:
+                gnomad_af = round(float(gaf), 6) if gaf is not None else ""
+            except (TypeError, ValueError):
+                gnomad_af = ""
+
+            vid = basis = None
+            matched_vids = []
+            hit = by_protein.get((gene.upper(), hgvsp)) if hgvsp else None
+            if hit:
+                vid, basis = hit[0], f"protein:{gene}:{hgvsp}"
+                matched_vids = hit
+            elif clinvar_id and clinvar_id in by_clinvar:
+                vid = by_clinvar[clinvar_id][0]
+                basis = f"clinvar:{clinvar_id}"
+                matched_vids = by_clinvar[clinvar_id]
+            elif (rec.chrom.removeprefix("chr"), str(rec.pos), rec.ref, alt) in by_coord:
+                ckey = (rec.chrom.removeprefix("chr"), str(rec.pos), rec.ref, alt)
+                vid = by_coord[ckey][0]
+                basis = "grch38_coord"
+                matched_vids = by_coord[ckey]
+            else:
+                # issue #30: in-frame indel/delins/dup — match by AA-interval
+                # overlap (same op class); nearest-interval candidate wins.
+                # Audit M6: require the overlap to cover >=50% of the LONGER
+                # interval so edge-grazing candidates cannot inherit a hotspot's
+                # tier/therapy mapping.
+                qiv = parse_p_interval(hgvsp_raw)
+                if qiv:
+                    qop, qs, qe = qiv
+                    qlen = qe - qs + 1
+                    cands = []
+                    for cs_, ce_, vid_ in by_interval.get((gene.upper(), qop), []):
+                        if cs_ > qe or ce_ < qs:
+                            continue
+                        ov = min(qe, ce_) - max(qs, cs_) + 1
+                        if ov * 2 >= max(qlen, ce_ - cs_ + 1):
+                            cands.append((cs_, ce_, vid_))
+                    if cands:
+                        cands.sort(key=lambda t: (abs(t[0] - qs) + abs(t[1] - qe), str(t[2])))
+                        cs, ce, vid = cands[0]
+                        basis = f"interval:{qop}:{cs}-{ce}"
+                        matched_vids = [v for c1, c2, v in cands if (c1, c2) == (cs, ce)]
+            base = {
+                "chrom": rec.chrom, "pos": rec.pos, "ref": rec.ref, "alt": alt,
+                "gene": gene,
+                "hgvsp": hgvsp or hgvsp_display(hgvsp_raw),
+                "consequence": cons, "tumor_vaf": vaf,
+                "tumor_dp": dp, "gnomad_af": gnomad_af, "clinvar_id": clinvar_id,
+                "clinvar_sig": clinvar_sig, "kb_tag": args.kb_tag,
+            }
+            if vid is None:
+                if not base["hgvsp"]:
+                    if not cons.startswith("splice") and cons != "transcript_ablation":
+                        continue  # no protein change, no KB match, no mechanism note
+                    rows.append({**base, "civic_variant_id": "", "civic_variant": "",
+                                 "civic_evidence_levels": "", "civic_evidence_types": "",
+                                 "civic_therapies": "", "civic_diseases": "",
+                                 "amp_tier": "", "amp_level": "", "evidence_source": "",
+                                 "tier_basis": "non_protein_mechanism"})
+                    continue
                 rows.append({**base, "civic_variant_id": "", "civic_variant": "",
                              "civic_evidence_levels": "", "civic_evidence_types": "",
                              "civic_therapies": "", "civic_diseases": "",
-                             "amp_tier": "", "amp_level": "", "evidence_source": "",
-                             "tier_basis": "non_protein_mechanism"})
+                             "amp_tier": "III", "amp_level": "", "evidence_source": "",
+                             "tier_basis": "no_kb_match"})
                 continue
-            rows.append({**base, "civic_variant_id": "", "civic_variant": "",
-                         "civic_evidence_levels": "", "civic_evidence_types": "",
-                         "civic_therapies": "", "civic_diseases": "",
-                         "amp_tier": "III", "amp_level": "", "evidence_source": "",
-                         "tier_basis": "no_kb_match"})
-            continue
-        # Aggregate alias rows for the same lookup key deterministically.
-        vid = ";".join(sorted(set(matched_vids)))
-        v = aggregate_variants(variants, matched_vids)
-        # a benign-only assertion must not erase an actionable tier from the
-        # same variant; flip to IV only when nothing actionable was derived
-        tier = v["amp_tier"]
-        if v["benign"] and not tier:
-            tier = "IV"
-        rows.append({**base, "civic_variant_id": vid, "civic_variant": v["civic_variant"],
-                     "civic_evidence_levels": v["evidence_levels"],
-                     "civic_evidence_types": v["evidence_types"],
-                     "civic_therapies": v["therapies"], "civic_diseases": v["diseases"],
-                     "amp_tier": tier,
-                     "amp_level": v["amp_level"],
-                     "evidence_source": "CIViC:" + (v["amp_raw"] or v["evidence_levels"]),
-                     "tier_basis": basis})
+            # Aggregate alias rows for the same lookup key deterministically.
+            vid = ";".join(sorted(set(matched_vids)))
+            v = aggregate_variants(variants, matched_vids)
+            # a benign-only assertion must not erase an actionable tier from the
+            # same variant; flip to IV only when nothing actionable was derived
+            tier = v["amp_tier"]
+            if v["benign"] and not tier:
+                tier = "IV"
+            rows.append({**base, "civic_variant_id": vid, "civic_variant": v["civic_variant"],
+                         "civic_evidence_levels": v["evidence_levels"],
+                         "civic_evidence_types": v["evidence_types"],
+                         "civic_therapies": v["therapies"], "civic_diseases": v["diseases"],
+                         "amp_tier": tier,
+                         "amp_level": v["amp_level"],
+                         "evidence_source": "CIViC:" + (v["amp_raw"] or v["evidence_levels"]),
+                         "tier_basis": basis})
 
     out = pd.DataFrame(rows, columns=[
         "chrom", "pos", "ref", "alt", "gene", "hgvsp", "consequence",
