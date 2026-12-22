@@ -230,7 +230,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after a failed runWorkflow previously failed forever). Same staleness note.
 - README: module list completed (ascat/ecDNA/clinical/neoantigen were missing),
   scanpy attribution dropped (no rule uses it), engine requirement corrected to
-  ≥ 0.24 + commit a456c796, and the unsafe `--arg run_bqsr=false` example
+  ≥ 0.24 (the tested/CI-pinned v0.36.1 includes the disk-pressure guard), and
+  the unsafe `--arg run_bqsr=false` example
   replaced (run_bqsr=false currently leaves the whole somatic chain without a
   producer — documented in venus.oxoflow).
 - `docs/refdata.md`: rule name `msi_scan` → `msisensor_scan`; new §12 documents
@@ -445,7 +446,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the engine tombstones completed temporary outputs mid-run, holds new
   dispatches below the floor, and aborts with a checkpoint as a last resort
   (oxo-flow PR [#845](https://github.com/Traitome/oxo-flow/pull/845); requires
-  engine commit `a456c796` or later, not yet in a release tag).
+  engine commit `a456c796` or later, included in the tested/CI-pinned v0.36.1
+  release).
 - `temporary = true` tombstone cleanup is live: the engine gap that silently
   skipped wildcard-rule outputs ([Traitome/oxo-flow#844](https://github.com/Traitome/oxo-flow/issues/844))
   is fixed in the same engine PR, so the seven scratch rules (fastp, bwa_mem2,

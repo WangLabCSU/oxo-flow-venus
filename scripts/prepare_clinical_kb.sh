@@ -29,7 +29,14 @@ print_config() {
 }
 
 mkdir -p "$KB_DIR"
+# Canonicalize before cd: print_config and CIVIC_TAG_FILE are used from
+# inside $KB_DIR, so a relative default would otherwise be resolved twice.
+KB_DIR="$(cd "$KB_DIR" && pwd)"
 cd "$KB_DIR"
+TAG=""
+CHR_MAP=""
+cleanup() { [ -z "${CHR_MAP:-}" ] || rm -f "$CHR_MAP"; }
+trap cleanup EXIT
 
 # Fast path: everything already deployed for the CURRENT tag — skip discovery
 # and downloads entirely (also makes offline re-runs and cron no-ops safe).
@@ -51,17 +58,25 @@ echo "[prepare_clinical_kb] discovering latest CIViC monthly release..."
 CIVIC_JSON=$(curl -fsSL --retry 3 "$API" -H 'Content-Type: application/json' \
   -d '{"query":"{ dataReleases { name variantTsv { path } acceptedEvidenceTsv { path } acceptedAssertionTsv { path } } }"}')
 # dataReleases[0] is nightly; pick the first non-nightly (most recent monthly).
-RELEASE=$(python3 - "$CIVIC_JSON" <<'PY'
+# Feed the API response on stdin to `python3 -c` (the heredoc form consumed
+# stdin as the program, leaving json.load(sys.stdin) empty).
+RELEASE=$(printf '%s' "$CIVIC_JSON" | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
 rel = [r for r in d["data"]["dataReleases"] if r["name"] != "nightly"][0]
 print(rel["name"])
 for k in ("variantTsv", "acceptedEvidenceTsv", "acceptedAssertionTsv"):
     print("https://civicdb.org" + rel[k]["path"])
-PY
-)
-mapfile -t URLS <<< "$RELEASE"
-TAG="${URLS[0]}"
+')
+URLS=()
+while IFS= read -r _line; do
+  [ -n "$_line" ] && URLS+=("$_line")
+done <<< "$RELEASE"
+TAG="${URLS[0]:-}"
+if [ -z "$TAG" ] || [ -z "${URLS[1]:-}" ] || [ -z "${URLS[2]:-}" ] || [ -z "${URLS[3]:-}" ]; then
+  echo "error: unexpected CIViC release discovery output" >&2
+  exit 1
+fi
 echo "[prepare_clinical_kb] CIViC release: $TAG"
 i=0
 for kind in variant evidence assertion; do
@@ -90,8 +105,9 @@ done
 # silently empty). One-time rename + index into clinvar.chr.vcf.gz.
 if [ ! -s clinvar.chr.vcf.gz ]; then
   echo "[prepare_clinical_kb] renaming ClinVar contigs to chr-prefix..."
-  printf '1 chr1\n2 chr2\n3 chr3\n4 chr4\n5 chr5\n6 chr6\n7 chr7\n8 chr8\n9 chr9\n10 chr10\n11 chr11\n12 chr12\n13 chr13\n14 chr14\n15 chr15\n16 chr16\n17 chr17\n18 chr18\n19 chr19\n20 chr20\n21 chr21\n22 chr22\nX chrX\nY chrY\nMT chrM\n' > /tmp/clinvar_chr_map.txt
-  bcftools annotate --rename-chrs /tmp/clinvar_chr_map.txt clinvar.vcf.gz -Oz -o clinvar.chr.vcf.gz
+  CHR_MAP="$(mktemp "${TMPDIR:-/tmp}/clinvar_chr_map.XXXXXX")"
+  printf '1 chr1\n2 chr2\n3 chr3\n4 chr4\n5 chr5\n6 chr6\n7 chr7\n8 chr8\n9 chr9\n10 chr10\n11 chr11\n12 chr12\n13 chr13\n14 chr14\n15 chr15\n16 chr16\n17 chr17\n18 chr18\n19 chr19\n20 chr20\n21 chr21\n22 chr22\nX chrX\nY chrY\nMT chrM\n' > "$CHR_MAP"
+  bcftools annotate --rename-chrs "$CHR_MAP" clinvar.vcf.gz -Oz -o clinvar.chr.vcf.gz
   bcftools index -f -t clinvar.chr.vcf.gz
 fi
 

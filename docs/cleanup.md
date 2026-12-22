@@ -1,6 +1,6 @@
 # Cleaning intermediates in the venus workdir
 
-The venus cohort workdir (`processed-wsx`) holds ~2.7 TB across 1553 declared
+The reference venus cohort workdir holds ~2.7 TB across 1553 declared
 outputs for 10 CRC pairs. After the 2026-10 protection wave (bqsr + STAR BAMs,
 scRNA matrix trios + report HTMLs, MSI `_all`/`_unstable`) a full mode-B clean
 reclaims ≈1.7 TB — see [artifacts.md](artifacts.md) for the file-level census
@@ -43,7 +43,7 @@ table on purpose: they are the only copy of the filtered-out variant records
 
 These carry `temporary = true` in their rule definitions. On an engine with
 the cleanup fixes (oxo-flow commit `a456c796`, PR [#845](https://github.com/Traitome/oxo-flow/pull/845)
-— fixes #843/#844; not yet in a release tag), a fully successful run tombstones
+— fixes #843/#844; released in v0.36.1), a fully successful run tombstones
 them automatically (delete after success, lazy-regenerate on demand via the
 tombstone cascade) — wildcard outputs included. Leaf rules and protected
 outputs are never touched.

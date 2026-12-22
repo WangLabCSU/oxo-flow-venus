@@ -54,6 +54,8 @@ scripts/verify_refdata.sh venus.oxoflow
 - **Origin:** GATK resource bundle GRCh38 d1.vd1 (decoy-aware, UCSC-style
   `chr`-prefixed contigs), public Broad/Google Cloud bucket:
   `https://storage.googleapis.com/genomics-public-data/resources/broad/hg38/v0/Homo_sapiens_assembly38.fasta`.
+  The bucket object is named `Homo_sapiens_assembly38.fasta`; save it under
+  the config default name `refdata/GRCh38.d1.vd1.fa`.
 - **Sidecars:** `samtools faidx` produces `.fai`; `gatk CreateSequenceDictionary`
   produces `.dict`.
 - **BWA-MEM2 index:** co-located with the FASTA (`.0123`, `.amb`, `.ann`,
@@ -87,7 +89,7 @@ each with a `.tbi` index; point the config keys at your copies:
 STAR --runMode genomeGenerate --runThreadN 24 \
   --genomeDir refdata/star_index_GRCh38_d1vd1 \
   --genomeFastaFiles refdata/GRCh38.d1.vd1.fa \
-  --sjdbGTFfile refdata/gencode_v47.primary_assembly.annotation.gtf \
+  --sjdbGTFfile refdata/gencode.v47.primary_assembly.annotation.gtf \
   --sjdbOverhang 149
 ```
 
@@ -193,8 +195,9 @@ shared across pairs). Provenance is therefore exactly §1's FASTA.
 
 ## 10. Clinical knowledgebases — CIViC monthly dump + ClinVar weekly VCF
 
-Consumed by `rules/clinical.oxoflow`. Point the config keys at a directory you
-populate (default `refdata/clinical_kb/`; override with `CLINICAL_KB_DIR`):
+Consumed by `rules/clinical.oxoflow`. Stage the files in a directory you
+populate (`scripts/prepare_clinical_kb.sh` defaults to
+`${CLINICAL_KB_DIR:-refdata/clinical_kb}`):
 
 | File | Origin | Refresh |
 |---|---|---|
@@ -207,7 +210,11 @@ populate (default `refdata/clinical_kb/`; override with `CLINICAL_KB_DIR`):
 
 `scripts/prepare_clinical_kb.sh` discovers the latest CIViC monthly release
 via the public GraphQL API, downloads the TSVs + ClinVar VCF idempotently, and
-prints config lines to paste/bump `clinical_kb_tag`.
+prints explicit `civic_variant_tsv` / `civic_evidence_tsv` /
+`civic_assertion_tsv` / `clinvar_vcf` paths plus `clinical_kb_tag` to paste
+into `[config]`. The shipped `[config]` keys point directly at
+`refdata/<file>` placeholders (not at `refdata/clinical_kb/`); replace them
+with the printed paths (or map your directory layout accordingly).
 
 **Coordinate-build caveat:** CIViC variant coordinates are GRCh37 while the
 pipeline is GRCh38. `clinical_snv_annotate` joins only ClinVar and gnomAD by
@@ -241,7 +248,7 @@ the production path.
 | MHCflurry 2.x | PyPI in `envs/pvac` | Apache-2.0; models pre-fetched by `scripts/prepare_neoantigen_ref.sh` into `refdata/mhcflurry_data` | `mhcflurry_data_dir` |
 | PRIME 2.1 | GfellerLab/PRIME tag `V2.1` (GitHub) | **LICR academic license — non-commercial** | Copy to `refdata/PRIME-2.1` (`prime_dir`). Upstream ships Windows `lib/PRIME.exe`; rebuild `lib/PRIME.x` for Linux (`g++ -O3 PRIME.cc -o PRIME.x`) |
 | MixMHCpred 3.0 | GfellerLab/MixMHCpred (GitHub) | **LICR academic license — non-commercial** | Copy to `refdata/MixMHCpred-3.0` (`mixmhcpred_dir`); Python deps in `envs/pvac`, `mafft` installed in `envs/pvac`; PRIME's launcher requires MixMHCpred ≥3.0 on PATH |
-| BigMHC_IM / BigMHC_EL | `griffithlab/bigmhc` (public repo, version 1.0.1; pinned commit `6c37f2cef8e0fc6095c9e1aff90ecfe167032df3`) | **JHU Academic License — non-commercial** | opt-in `envs/pvac`: place a checkout at `envs/pvac/refdata/bigmhc_src` and regenerate the lock (see below); pVACtools calls `bigmhc_predict`, resolved through `config.bigmhc_shim_dir` (`refdata/bin`) |
+| BigMHC_IM / BigMHC_EL | `griffithlab/bigmhc` (public repo, version 1.0.1; pinned commit `6c37f2cef8e0fc6095c9e1aff90ecfe167032df3`) | **JHU Academic License — non-commercial** | opt-in `envs/pvac`: place a checkout at `envs/pvac/refdata/bigmhc_src` and regenerate the lock (see below); pVACtools calls `bigmhc_predict`, resolved through `config.bigmhc_shim_dir` (`refdata/bin`, wrapper written by `scripts/prepare_bigmhc_shim.sh`) |
 | NetMHCpan 4.1b / NetMHCIIpan | `services.healthtech.dtu.dk` | **DTU academic license — no redistribution** | Excluded from default predictions; operator may install manually into `refdata/dtu_mhc` |
 | TRUST4 1.1.10 | bioconda (`trust4`), repo `liulab-dfci/TRUST4` | MIT | `envs/tcr` + `scripts/prepare_trust4_ref.sh` for `bcrtcr.fa` + `human_IMGT+C.fa` |
 | arcasHLA 0.6.0 | bioconda (`arcashla`), repo `RabadanLab/arcasHLA` | GPL-3.0 | `envs/arcas` + `scripts/prepare_arcas_ref.sh` (builds `dat/` inside the env prefix) |
@@ -257,6 +264,7 @@ directory) because BigMHC is not published as a public wheel. Default
 git clone https://github.com/griffithlab/bigmhc.git envs/pvac/refdata/bigmhc_src
 git -C envs/pvac/refdata/bigmhc_src checkout 6c37f2cef8e0fc6095c9e1aff90ecfe167032df3
 (cd envs/pvac && pixi lock --manifest-path pixi.toml)   # regenerate after supplying the checkout
+scripts/prepare_bigmhc_shim.sh                          # writes refdata/bin/bigmhc_predict
 scripts/bootstrap_envs.sh pvac
 oxo-flow run venus.oxoflow --arg run_neoantigen=true
 ```
@@ -264,9 +272,10 @@ oxo-flow run venus.oxoflow --arg run_neoantigen=true
 `run_neoantigen` defaults to `false` so a fresh clone can bootstrap and run
 without this opt-in dependency; the companion rules write header-only/not-run
 markers and the report renders neoantigen as not run. `config.bigmhc_shim_dir`
-points at `refdata/bin`, which holds a `bigmhc_predict` wrapper pinning
-`-j 4 -b 2048` (pVACtools forwards no thread/batch arguments and the CLI
-default can OOM).
+points at `refdata/bin`, where `scripts/prepare_bigmhc_shim.sh` writes the
+`bigmhc_predict` wrapper pinning `-j 4 -b 2048` and forwarding to the real
+console script in `envs/pvac` (pVACtools forwards no thread/batch arguments
+and the CLI default batch size can OOM).
 
 Data flow: `bqsr/{sample}.bqsr.bam` → SpecHLA (`hla/{sample}/`) →
 `hla_parse.py` → alleles TSV → `pvac_alleles.py` (∩ MHCflurry-supported) →
@@ -323,10 +332,12 @@ FREEMIX → `contamination_freemix` in `qc/alignqc/wgs_alignqc_summary.tsv`).
 - **Config paths:** `verifybamid2_bin` (default
   `refdata/verifybamid2/VerifyBamID`) and `verifybamid2_svd_prefix` (default
   `refdata/verifybamid2/1000g.phase3.100k.b38.vcf.gz.dat`).
-- **Origin:** `github.com/Griffan/VerifyBamID` release v2.1.0
-  (`bin/VerifyBamID.linux.x86_64`; static Linux x86_64 binary with bundled
-  htslib, 1,879,424 bytes, md5
-  `2b1c86735109a1a4dd201ba312dd151a`) and panel files from the repo's
+- **Origin:** `github.com/Griffan/VerifyBamID` release v2.1.0 — download a
+  Linux x86_64 release ZIP (assets named `VerifyBamID-Linux-*.zip`) and
+  extract the binary named `VerifyBamID` (static Linux x86_64 binary with
+  bundled htslib, 1,879,424 bytes, md5
+  `2b1c86735109a1a4dd201ba312dd151a`); place it at
+  `refdata/verifybamid2/VerifyBamID`. Panel files come from the repo's
   `resource/` directory (`1000g.phase3.100k.b38.vcf.gz.dat.{bed,V,UD,mu}`):
   `.bed` 2,785,762 bytes with 100,000 chr-prefixed markers; `.V` 130,367 bytes;
   `.UD` 3,455,114 bytes, md5 `e93de9cf95d30486606e3f35b381d93c`; `.mu`

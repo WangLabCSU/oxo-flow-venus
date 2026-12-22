@@ -2,8 +2,8 @@
 
 Every file the venus pipeline produces in a run workdir, classified by how the
 cleanup tooling treats it. The inventory is generated from `rules/*.oxoflow`
-and verified against the reference cohort workdir (`processed-wsx`, 10
-colorectal (CRC) pairs, 2026-10 ground truth). The repo is cohort-neutral and
+and verified against the reference cohort workdir (10 colorectal (CRC) pairs,
+2026-10 ground truth). The repo is cohort-neutral and
 serves more than one cohort (this CRC workdir; a separate gastric-organoid
 workdir); the census below is the CRC workdir's. See
 [cleanup.md](cleanup.md) for the strategy rationale
@@ -50,7 +50,7 @@ EOF
 
 | Strategy | A protected | B temporary | C deletable | D undeclared |
 |---|---|---|---|---|
-| **S1** Auto-tombstone after successful run (Mode A) | keep | delete *(live on engine ≥ `a456c796`, PR [#845](https://github.com/Traitome/oxo-flow/pull/845))* | keep | keep |
+| **S1** Auto-tombstone after successful run (Mode A) | keep | delete *(live on engine ≥ `a456c796` / released in v0.36.1, PR [#845](https://github.com/Traitome/oxo-flow/pull/845))* | keep | keep |
 | **S2** `oxo-flow clean` (dry-run) | nothing deleted, preview only | | | |
 | **S3** `oxo-flow clean --force` (Mode B) | keep | delete | delete | keep |
 | **S4** `scripts/clean_intermediates.sh --mode all --apply` | keep (tar backup of `deliver/ report/ ascat/ msi/` first) | delete | delete | keep (tar additionally captures the remaining D-class evidence: Manta variant VCFs, scRNA per-cell results, STAR junctions, MSI `_dis` distributions) |
@@ -59,8 +59,9 @@ EOF
 Notes:
 
 - **Mode A requires the cleanup-fixed engine**: oxo-flow commit `a456c796`
-  (PR [#845](https://github.com/Traitome/oxo-flow/pull/845)) fixed the tombstone
-  loop's wildcard skip ([#844](https://github.com/Traitome/oxo-flow/issues/844));
+  (PR [#845](https://github.com/Traitome/oxo-flow/pull/845); included in the
+  tested/CI-pinned v0.36.1 release) fixed the tombstone loop's wildcard skip
+  ([#844](https://github.com/Traitome/oxo-flow/issues/844));
   on an older engine the seven B-class venus scratch rules are silently kept,
   and only S3/S4 reclaim scratch. Never work around this with manual `rm` —
   deleting declared outputs without checkpoint bookkeeping makes producers

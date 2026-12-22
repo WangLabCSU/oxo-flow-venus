@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Static contract tests for the heavy-module gates and their companions.
 
-The heavy-module gates (run_ecdna / run_neoantigen / run_ascat /
-run_verifybamid2) default to "true" (unchanged production plan). When a gate
+The heavy-module gates: run_ecdna / run_ascat / run_verifybamid2 default to
+"true"; run_neoantigen defaults to "false" (opt-in pvac/BigMHC environment).
+When a gate
 is false, every gated producer must be replaced by a companion writing the
 same output paths so the report chain stays resolvable; companions must have
 empty inputs, a complementary when-gate, and identical output/protected_output

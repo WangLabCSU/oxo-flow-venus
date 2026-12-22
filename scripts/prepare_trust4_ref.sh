@@ -18,7 +18,7 @@
 #
 # Usage: TRUST_REF_DIR=refdata/trust4 bash scripts/prepare_trust4_ref.sh \
 #            refdata/GRCh38.d1.vd1.fa \
-#            refdata/gencode_v47/gencode.v47.primary_assembly.annotation.gtf
+#            refdata/gencode.v47.primary_assembly.annotation.gtf
 set -euo pipefail
 
 GENOME_FA="${1:?usage: prepare_trust4_ref.sh <genome.fa> <gencode.gtf>}"
@@ -28,7 +28,18 @@ TRUST_REF_DIR="${TRUST_REF_DIR:?set TRUST_REF_DIR (venus.oxoflow: trust_ref_dir)
 REPO_URL="https://api.github.com/repos/liulab-dfci/TRUST4/contents"
 PIXI_TRUST4="${PIXI_TRUST4:?set PIXI_TRUST4 to the pixi env run dir (trust4 1.1.10, provides perl + BuildImgtAnnot.pl)}"
 
+# Resolve every relative path before changing directory: the script cds into
+# PIXI_TRUST4 to run BuildDatabaseFa.pl, so relative outputs/inputs would
+# otherwise land under the wrong directory (or fail to open).
 mkdir -p "$TRUST_REF_DIR"
+TRUST_REF_DIR="$(cd "$TRUST_REF_DIR" && pwd)"
+for _input in "$GENOME_FA" "$GENCODE_GTF"; do
+    [ -r "$_input" ] || { echo "error: input not readable: $_input" >&2; exit 1; }
+done
+GENOME_FA="$(cd "$(dirname "$GENOME_FA")" && pwd)/$(basename "$GENOME_FA")"
+GENCODE_GTF="$(cd "$(dirname "$GENCODE_GTF")" && pwd)/$(basename "$GENCODE_GTF")"
+[ -d "$PIXI_TRUST4" ] || { echo "error: PIXI_TRUST4 is not a directory: $PIXI_TRUST4" >&2; exit 1; }
+PIXI_TRUST4="$(cd "$PIXI_TRUST4" && pwd)"
 cd "$PIXI_TRUST4"
 
 echo "[prepare_trust4_ref] 1/3 human_vdjc.list from IMGT+C.fa gene headers"
