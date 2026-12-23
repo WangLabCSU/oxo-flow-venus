@@ -2,3 +2,12 @@
 # Highlight them as TOML and include them in language statistics until
 # github-linguist/linguist supports the extension natively.
 *.oxoflow linguist-language=TOML linguist-detectable
+
+# README.md "Example (tumor-only cohort...)" TSV row ends with an INTENTIONAL
+# trailing tab (empty third control field), byte-guarded by
+# tests/test_setup_contracts.py::ReadmeExamples. A plain edit of that line
+# makes `git diff --check` flag it; scope the blank-at-eol whitespace check
+# off for README.md so the documented example stays byte-exact. (Other
+# whitespace errors in README.md are still covered by review + the example
+# guards.)
+README.md whitespace=-blank-at-eol

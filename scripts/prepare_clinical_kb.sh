@@ -43,10 +43,16 @@ trap cleanup EXIT
 CIVIC_TAG_FILE="$KB_DIR/.civic_tag"
 if [ -s "$CIVIC_TAG_FILE" ] && grep -q . "$CIVIC_TAG_FILE"; then
   EXISTING_TAG=$(cat "$CIVIC_TAG_FILE")
+  # Both tabix indexes are part of "complete": the workflow consumes
+  # {config.clinvar_vcf}.tbi (rules/clinical.oxoflow clinical_kb_prep /
+  # clinical_snv_annotate), and bcftools region queries on clinvar.vcf.gz
+  # need its own .tbi. A present .vcf.gz without its index previously passed
+  # the fast path and failed later inside bcftools.
   if [ -s "${EXISTING_TAG}-VariantSummaries.tsv" ] \
      && [ -s "${EXISTING_TAG}-AcceptedClinicalEvidenceSummaries.tsv" ] \
      && [ -s "${EXISTING_TAG}-AcceptedAssertionSummaries.tsv" ] \
-     && [ -s clinvar.vcf.gz ] && [ -s clinvar.chr.vcf.gz ]; then
+     && [ -s clinvar.vcf.gz ] && [ -s clinvar.vcf.gz.tbi ] \
+     && [ -s clinvar.chr.vcf.gz ] && [ -s clinvar.chr.vcf.gz.tbi ]; then
     TAG="$EXISTING_TAG"
     echo "[prepare_clinical_kb] KB already complete for tag $TAG — nothing to do"
     print_config
@@ -103,8 +109,14 @@ done
 # Normalize ClinVar contigs to chr-prefixed names (NCBI ships "1"; the
 # pipeline's GRCh38.d1.vd1 uses "chr1" — without this the bcftools join is
 # silently empty). One-time rename + index into clinvar.chr.vcf.gz.
-if [ ! -s clinvar.chr.vcf.gz ]; then
-  echo "[prepare_clinical_kb] renaming ClinVar contigs to chr-prefix..."
+# Rebuild when the chr VCF OR its tabix index is missing (a deleted
+# clinvar.chr.vcf.gz.tbi otherwise left the KB unusable for bcftools).
+if [ ! -s clinvar.chr.vcf.gz ] || [ ! -s clinvar.chr.vcf.gz.tbi ]; then
+  if [ -s clinvar.chr.vcf.gz ]; then
+    echo "[prepare_clinical_kb] clinvar.chr.vcf.gz present without index — rebuilding clinvar.chr.vcf.gz.tbi"
+  else
+    echo "[prepare_clinical_kb] renaming ClinVar contigs to chr-prefix..."
+  fi
   CHR_MAP="$(mktemp "${TMPDIR:-/tmp}/clinvar_chr_map.XXXXXX")"
   printf '1 chr1\n2 chr2\n3 chr3\n4 chr4\n5 chr5\n6 chr6\n7 chr7\n8 chr8\n9 chr9\n10 chr10\n11 chr11\n12 chr12\n13 chr13\n14 chr14\n15 chr15\n16 chr16\n17 chr17\n18 chr18\n19 chr19\n20 chr20\n21 chr21\n22 chr22\nX chrX\nY chrY\nMT chrM\n' > "$CHR_MAP"
   bcftools annotate --rename-chrs "$CHR_MAP" clinvar.vcf.gz -Oz -o clinvar.chr.vcf.gz

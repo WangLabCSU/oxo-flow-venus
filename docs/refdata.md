@@ -152,7 +152,12 @@ cnvkit.py batch tumor.sample.bam -n normals/*.bam -m reference \
   building the reference. For a prebuilt tumor-only reference, re-annotate the
   file itself with `scripts/annotate_cnv_reference.py <ref.cnn> <gene.bed>`
   (do not pass `cnv_annotate_args` in tumor-only mode; cnvkit batch rejects
-  it as a reference-construction flag).
+  it as a reference-construction flag). The script imports `skgenome` (a
+  CNVkit dependency), so run it inside the CNVkit environment — e.g.
+  `pixi run --manifest-path envs/cnv/pixi.toml -- python3 scripts/annotate_cnv_reference.py <ref.cnn> <gene.bed>`
+  (the plain `cnvkit.py batch` example above already runs inside that env;
+  a bare `python3 scripts/annotate_cnv_reference.py ...` on the host fails
+  with `ModuleNotFoundError: No module named 'skgenome'`).
 - **Verify:** `test -s "$cnv_reference"` before enabling tumor-only CNV; a
   configured-but-missing reference is WARN-only in `verify_refdata.sh`.
 
