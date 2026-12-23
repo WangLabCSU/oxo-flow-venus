@@ -309,6 +309,43 @@ class ClinicalKbPrep(unittest.TestCase):
             self.assertIn("KB already complete for tag REL-2026-10", p2.stdout)
             self.assertFalse(log.exists(), "fast path unexpectedly called curl")
 
+            # Missing clinvar.vcf.gz.tbi must NOT pass the fast path as
+            # "complete": the run must re-download the index (fail-closed
+            # rebuild) instead of reporting KB complete. Regression for the
+            # fast path that only checked the .vcf.gz files.
+            log.unlink(missing_ok=True)
+            (kb / "clinvar.vcf.gz.tbi").unlink()
+            p3 = subprocess.run([str(script)], cwd=wd, env=env,
+                                capture_output=True, text=True)
+            self.assertEqual(p3.returncode, 0, p3.stderr)
+            self.assertNotIn("KB already complete", p3.stdout,
+                             "fast path accepted a KB with a missing .tbi")
+            self.assertTrue((kb / "clinvar.vcf.gz.tbi").is_file(),
+                            "deleted clinvar.vcf.gz.tbi was not restored")
+            downloads = log.read_text()
+            self.assertIn("-o clinvar.vcf.gz.tbi", downloads,
+                          "index not re-downloaded via curl")
+
+            # Missing clinvar.chr.vcf.gz.tbi must be rebuilt too: the
+            # workflow requires {config.clinvar_vcf}.tbi.
+            log.unlink()
+            (kb / "clinvar.chr.vcf.gz.tbi").unlink()
+            p4 = subprocess.run([str(script)], cwd=wd, env=env,
+                                capture_output=True, text=True)
+            self.assertEqual(p4.returncode, 0, p4.stderr)
+            self.assertNotIn("KB already complete", p4.stdout)
+            self.assertTrue((kb / "clinvar.chr.vcf.gz.tbi").is_file(),
+                            "deleted clinvar.chr.vcf.gz.tbi was not rebuilt")
+            self.assertIn("rebuilding clinvar.chr.vcf.gz.tbi", p4.stdout)
+            # TMPDIR stays clean across all runs (map file cleanup trap).
+            self.assertEqual(list((sandbox / "tmp").iterdir()), [])
+
+            # Both indexes present again: fast path is restored.
+            p5 = subprocess.run([str(script)], cwd=wd, env=env,
+                                capture_output=True, text=True)
+            self.assertEqual(p5.returncode, 0, p5.stderr)
+            self.assertIn("KB already complete for tag REL-2026-10", p5.stdout)
+
 
 class Trust4RefPrep(unittest.TestCase):
     def test_relative_paths_survive_cd_into_pixi_env(self):
