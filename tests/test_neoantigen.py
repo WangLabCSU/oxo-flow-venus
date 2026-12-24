@@ -26,7 +26,7 @@ import manta_to_arriba as mta  # noqa: E402
 import msi_frameshift_join as mfj  # noqa: E402
 import neoantigen_report as nr  # noqa: E402
 import pvac_alleles  # noqa: E402
-try:  # h5py is optional in CI; ScrnaCorroborationTest skips without it
+try:  # h5py is installed in CI; ScrnaCorroborationTest skips only without it
     import scrna_corroboration as scrna_corr  # noqa: E402
 except ImportError:  # pragma: no cover
     scrna_corr = None

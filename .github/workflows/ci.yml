@@ -57,7 +57,9 @@ jobs:
           sudo apt-get install -y -qq r-base-core r-cran-matrix
 
       - name: Install optional test dependencies
-        run: python3 -m pip install --quiet pandas numpy scipy pysam
+        # h5py version matches envs/scrna/pixi.lock (3.16.0): without it the 8
+        # ScrnaCorroborationTest cases in test_neoantigen.py self-skip.
+        run: python3 -m pip install --quiet pandas numpy scipy pysam h5py==3.16.0
 
       - name: Engine validate / lint / dry-run in a unique staging dir
         run: |
@@ -73,4 +75,5 @@ jobs:
           echo "engine validate/lint/dry-run OK in $stage"
 
       - name: Run offline + executed rule-shell/R test suite
-        run: python3 tests/run_all.py
+        # CI installs every test dependency, so no test may silently skip.
+        run: python3 tests/run_all.py --strict-skips
