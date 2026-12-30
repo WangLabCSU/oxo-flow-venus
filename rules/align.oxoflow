@@ -78,7 +78,7 @@ output = [
     "bqsr/{sample}/{sample}.bqsr.bai",
 ]
 # Analysis-ready BAMs: every caller downstream (Mutect2, Manta, ASCAT,
-# CNVkit, MSIsensor) consumes them, so a clean that deletes them turns ANY
+# CNVkit, MSIsensor-pro) consumes them, so a clean that deletes them turns ANY
 # re-analysis into a full BWA-MEM2 realignment (days over 20 WGS samples).
 # Same standing as TCGA-style aligned BAMs: archive-grade intermediates.
 # The recal.table is the BQSR model itself — KB-scale, keep it as audit
@@ -109,7 +109,7 @@ gatk --java-options "-Xmx{effective_memory_mb}m" ApplyBQSR \
 
 # No-BQSR twin of `bqsr` (issue #33 N1): publishes the un-recalibrated
 # markdup BAM under the SAME bqsr/ paths every downstream caller consumes
-# (Mutect2, Manta, ASCAT, CNVkit, MSIsensor, AmpliconSuite, SpecHLA), so
+# (Mutect2, Manta, ASCAT, CNVkit, MSIsensor-pro, AmpliconSuite, SpecHLA), so
 # `run_bqsr=false` becomes a runnable end-state. The when-gates are exactly
 # complementary to `bqsr` (same string-flag convention; same twin shape as
 # the ascat_cohort / ascat_cohort_tumoronly pair), so exactly one of the two

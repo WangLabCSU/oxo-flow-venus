@@ -182,6 +182,19 @@ class MsiNotes(unittest.TestCase):
         self.assertIn("No sample in this cohort reached", out)
         self.assertIn("No sample exceeds either threshold", out)
 
+    def test_tool_naming_and_cutoff_citation(self):
+        # The runner is MSIsensor-pro 1.3.0 (Jia et al. 2020); the 3.5% WGS
+        # cutoff is cited to Niu et al. 2014 Bioinformatics, not Sci Rep.
+        self.assertIn("MSIsensor-pro", cr.MSI_HEADER)
+        self.assertNotIn("MSIsensor-msi", cr.MSI_HEADER)
+        self.assertIn("MSIsensor-pro", cr.MSI_NOT_RUN)
+        rows = [{"sample": "P1", "uint16_saturated": "false",
+                 "msi_status_wgs": "MSS"}]
+        out = cr.msi_notes(rows)
+        self.assertIn("MSIsensor-pro v1.3.0", out)
+        self.assertIn("Niu et al. 2014, *Bioinformatics*", out)
+        self.assertNotIn("Sci Rep", out)
+
 
 class PipeCellsAndCohortOverview(unittest.TestCase):
     def test_escaped_pipe_stays_one_md_and_html_cell(self):

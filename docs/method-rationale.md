@@ -184,26 +184,31 @@ like a 1:1 loss at 100%. Purity/ploidy interpretation therefore comes from
 ASCAT; CNVkit segments are the sanity view. WGS bins without a matched
 panel-of-normal baseline have slightly elevated noise in tumor-only mode.
 
-## 9. Microsatellite instability — MSIsensor
+## 9. Microsatellite instability — MSIsensor-pro
 
 **What.** Per-pair MSI scoring against the matched normal from paired WGS
 (`msi_paired`), with a raw per-site table and a summary TSV; the cohort table
 (`msi_cohort`) re-derives the unstable-site count with a proper
 Benjamini–Hochberg FDR from the per-site output.
 
-**Why.** MSIsensor is the original WGS-validated MSI caller (Niu et al. 2014),
-using length distributions at homopolymer/microsatellite loci against a
-matched normal. **Known bug handled explicitly:** MSIsensor v1.3.0 stores each
-site's rank in a `uint16` while computing FDR, so above 65,535 sites the
-reported unstable count saturates (observed as exactly 65,535). The pipeline
-recomputes BH-FDR from the raw per-site table (`collect_msi.py`) and reports
-*both* the vendor count and the corrected count side by side — for the
-saturated sample the corrected count is higher (16.46% vs 10.54%), which
-*strengthens* the MSI-H call.
+**Why.** MSIsensor-pro (Jia et al. 2020) is a distinct MSI caller from the
+original MSIsensor (Niu et al. 2014), using length distributions at
+homopolymer/microsatellite loci against a matched normal; this pipeline runs
+it in its paired tumor-normal `msi` mode (the `pro` tumor-only mode needs a
+prebuilt panel-of-normals baseline that a single cohort cannot supply).
+**Known bug handled explicitly:** MSIsensor-pro v1.3.0 stores each site's rank
+in a `uint16` while computing FDR, so above 65,535 sites the reported unstable
+count saturates (observed as exactly 65,535). The pipeline recomputes BH-FDR
+from the raw per-site table (`collect_msi.py`) and reports *both* the vendor
+count and the corrected count side by side — for the saturated sample the
+corrected count is higher (16.46% vs 10.54%), which *strengthens* the MSI-H
+call.
 
-**Evidence.** MSIsensor 1.3.0 — Niu et al. 2014, *Bioinformatics* 30:1017;
-cutoffs — 3.5% unstable sites for WGS (Niu et al. 2014), ≥15% common for
-WES/panel assays (msisensor-pro convention).
+**Evidence.** MSIsensor-pro 1.3.0 — Jia et al. 2020, *Genomics Proteomics
+Bioinformatics* 18(1):65–71, doi:10.1016/j.gpb.2020.02.001; cutoffs — the 3.5%
+WGS MSI-H unstable-site cutoff comes from the original MSIsensor (Niu et al.
+2014, *Bioinformatics* 30(7):1015–1016, doi:10.1093/bioinformatics/btt755);
+≥15% is common for WES/panel assays.
 
 **Limitations.** Requires a matched normal; panel-of-normal-free; homopolymer-
 heavy regions are noisier. Clinical MSI-H calls require orthogonal
@@ -333,9 +338,9 @@ confirmation as noted inline.
 
 ### Tumor-only cohorts: paired-only analyses and report gating
 
-ASCAT (§13) and MSIsensor (§9) are **paired-only analyses**: ASCAT's allelic
-fit needs the matched normal to separate germline from somatic allele
-ratios, and MSIsensor's baseline is built from the normal's length
+ASCAT (§13) and MSIsensor-pro (§9) are **paired-only analyses**: ASCAT's
+allelic fit needs the matched normal to separate germline from somatic allele
+ratios, and MSIsensor-pro's baseline is built from the normal's length
 distributions (a panel-of-normals baseline cannot be built from a single
 tumor-only cohort). In a tumor-only cohort (declared with
 `--arg tumor_only=true`) the per-pair rules (`ascat_paired`, `msi_paired`)
@@ -502,13 +507,17 @@ burden remain research-grade and require orthogonal confirmation.
 - Ewels et al. 2016, *Bioinformatics* 32:3671 — MultiQC.
 - Hurt et al. 2019, *Genome Med* 11:78 — pVACtools (pVACseq/pVACfuse
   prediction and the pVACview review app).
+- Jia et al. 2020, *Genomics Proteomics Bioinformatics* 18(1):65–71 —
+  MSIsensor-pro (doi:10.1016/j.gpb.2020.02.001), the MSI caller in
+  `envs/msi` run as `msisensor-pro scan` / `msisensor-pro msi`.
 - Liao et al. 2014, *Bioinformatics* 30:923 — featureCounts.
 - Mayakonda et al. 2018, *Leukemia* 32:1152 — vcf2maf.
 - McKenna et al. 2010, *Genome Res* 20:1297 — GATK.
 - McLaren et al. 2016, *Genome Biol* 17:122 — VEP.
-- Niu et al. 2014, *Bioinformatics* 30:1017 — MSIsensor; *Sci Rep*
-  4:4731 (erratum/addendum) — the 3.5% WGS MSI-H cutoff used by
-  collect_msi.py (the 15% WES/panel convention is carried alongside).
+- Niu et al. 2014, *Bioinformatics* 30(7):1015–1016 — original MSIsensor
+  (doi:10.1093/bioinformatics/btt755); source of the 3.5% WGS MSI-H
+  cutoff used by collect_msi.py (the 15% WES/panel convention is carried
+  alongside).
 - Poplin et al. 2018, *Nat Biotechnol* 36:875 — Mutect2/DeepVariant-grade
   filtering.
 - Raine et al. 2023, *NAR Genom Bioinform* 5:lqad041 — ASCAT NGS chain +

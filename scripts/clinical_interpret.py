@@ -500,8 +500,9 @@ def main():
 
     # --- MSI ---
     # Authoritative call: the BH-corrected report/msi_cohort.tsv (collect_msi.py)
-    # gives msi_status_wgs (3.5% Niu 2014) and msi_status_wes (15%). The raw
-    # deliver/<pair>.msi.tsv has only total/unstable/% and no status column, so
+    # gives msi_status_wgs (WGS 3.5%, Niu et al. 2014, Bioinformatics) and
+    # msi_status_wes (15%). The raw deliver/<pair>.msi.tsv has only
+    # total/unstable/% and no status column, so
     # a dictionary-string parse of it can never yield "MSI-H" -- that was the
     # gap that starved the MSI-H NMPA row. Prefer the cohort table; fall back to
     # the raw summary only when the cohort table is unavailable.
@@ -516,7 +517,8 @@ def main():
         if st_wgs or st_wes:
             is_msih = ("msi-h" in st_wgs.lower()) or ("msi-h" in st_wes.lower())
             status = f"{st_wgs or 'NA'} (WGS 3.5%) / {st_wes or 'NA'} (WES 15%)"
-            src = "report/msi_cohort.tsv (BH-corrected, Niu 2014 / WES)"
+            src = ("report/msi_cohort.tsv (BH-corrected; "
+                   "WGS 3.5% Niu et al. 2014, WES 15%)")
             raw = (f"raw {msi.iloc[0].get('Number_of_Unstable_Sites', '?')}"
                    f"/{msi.iloc[0].get('Total_Number_of_Sites', '?')} "
                    f"sites={msi.iloc[0].get('%', '?')}%"

@@ -18,7 +18,7 @@ silent regression would corrupt in a clinical deliverable:
   * TOOL_META attribution never hijacked by a data/script filename: the
     3-char key ``msi`` must not match ``msi_cohort.tsv`` or
     ``msi_frameshift_join.py`` (20261211 audit — seven rules were
-    mislabelled MSIsensor in the generated methods table);
+    mislabelled MSIsensor-pro in the generated methods table);
   * shorten_cmd whitespace collapse and width truncation;
   * main() FATAL: an empty manifest returns 2 and writes no output file.
 
@@ -201,10 +201,17 @@ class ToolIdentity(unittest.TestCase):
     def test_citation_through_pixi_wrapper(self):
         self.assertIn("Vasimuddin", mfr.citation_for(self.PIXI))
 
-    def test_tool_name_msisensor_still_matches(self):
-        # The tool itself must still resolve through the ``msi`` key.
-        self.assertEqual(mfr.tool_name("msisensor-pro scan a b"), "MSIsensor")
-        self.assertIn("Niu", mfr.citation_for("msisensor-pro scan a b"))
+    def test_tool_name_msisensor_pro_matches(self):
+        # The tool itself must still resolve through the ``msi`` key and be
+        # attributed to MSIsensor-pro (Jia et al. 2020), not the distinct
+        # original MSIsensor (Niu et al. 2014).
+        cmd = "msisensor-pro scan a b"
+        self.assertEqual(mfr.tool_name(cmd), "MSIsensor-pro")
+        cit = mfr.citation_for(cmd)
+        self.assertIn("Jia", cit)
+        self.assertIn("2020", cit)
+        self.assertNotIn("Niu", cit)
+        self.assertNotIn("Sci Rep", cit)
 
     def test_tool_name_direct_binary(self):
         self.assertEqual(mfr.tool_name("fastp -i a -o b"), "fastp")
@@ -217,7 +224,7 @@ class ToolIdentity(unittest.TestCase):
 
     def test_data_filename_does_not_hijack_tool(self):
         # 20261211 audit: an msi_*.tsv data arg must not attribute the rule
-        # to MSIsensor — the analytical identity is the script.
+        # to MSIsensor-pro — the analytical identity is the script.
         cmd = ("pixi run --manifest-path /e/pixi.toml bash -c "
                "'set -euo pipefail\n"
                "python3 /repo/scripts/collect_msi.py "
@@ -491,7 +498,8 @@ class SkippedWhenStatus(unittest.TestCase):
         self.assertIn('\u2713 success (1 instance(s))', row)
         self.assertNotIn('cancelled', row)
         # The tool is still attributed from the workflow template.
-        self.assertIn('MSIsensor', row)
+        self.assertIn('MSIsensor-pro', row)
+        self.assertIn('Jia et al. 2020', row)
 
     def test_cancelled_rr_not_completed_stays_cancelled(self):
         rules = ('[[rules]]\nname = "msisensor_scan"\n'
@@ -616,6 +624,14 @@ class VersionsTable(unittest.TestCase):
         self.assertIn('Gfeller', cited.get('PRIME', ''))
         self.assertIn('Tadros', cited.get('MixMHCpred', ''))
         self.assertIn('Albert', cited.get('BigMHC', ''))
+        self.assertIn('Jia', cited.get('MSIsensor-pro', ''))
+
+    def test_msisensor_pro_version_row_cited(self):
+        # The version table must name the tool MSIsensor-pro and inherit the
+        # Jia et al. 2020 citation from TOOL_META.
+        names = {t for t, _, _ in mfr.VERIFIED_VERSIONS}
+        self.assertIn('MSIsensor-pro', names)
+        self.assertNotIn('MSIsensor', names)
 
     def test_no_stdout_mined_bogus_version_rows(self):
         with tempfile.TemporaryDirectory() as td:

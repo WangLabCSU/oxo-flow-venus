@@ -129,7 +129,7 @@ python {config.venus_tools}/scrna_metrics.py \
 """
 
 
-# Cohort MSI table. MSIsensor v1.3.0 has a uint16 rank bug in calculateFDR:
+# Cohort MSI table. MSIsensor-pro v1.3.0 has a uint16 rank bug in calculateFDR:
 # above 65,535 sites the reported unstable-site count saturates (Pt09 hits
 # exactly 65,535). collect_msi.py recomputes a proper Benjamini-Hochberg FDR
 # from the raw per-site output (msi/<pair>_all, P_value = column 8) and

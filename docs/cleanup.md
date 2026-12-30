@@ -78,7 +78,7 @@ patterns, expands wildcards, and deletes only what is not protected.
   SV VCF+TBI (paired + tumor-only), per-pair MSI scores (`{pair_id}.msi.tsv`).
 - **Analysis-ready BAMs** (`bqsr/{sample}/{sample}.bqsr.bam` + `.bai` +
   `.recal.table`, `rna/star/{sample}/*.Aligned.sortedByCoord.out.bam`):
-  every caller downstream (Mutect2, Manta, ASCAT, CNVkit, MSIsensor) consumes
+  every caller downstream (Mutect2, Manta, ASCAT, CNVkit, MSIsensor-pro) consumes
   the bqsr BAMs, and the STAR BAM is the archive-grade RNA product — protecting
   them (~1 TB + ~31 GB cohort-wide) means any re-analysis needs **no**
   BWA-MEM2/STAR realignment. TCGA-style archive layer.
@@ -146,9 +146,10 @@ recomputing the rest of the DAG for free.
 ### MSI caveat
 
 All evidence-grade MSI products are protected: `deliver/{pair_id}.msi.tsv`
-(per-pair clinical score), `msi/reference.list` (the cohort-shared msisensor
-scan, 1–3 h on hg38), and the per-pair `msi/{pair_id}_all` locus detail +
-`_unstable` summary. The `_all`/`_unstable` protection is pattern-based — it
+(per-pair clinical score), `msi/reference.list` (the cohort-shared
+MSIsensor-pro scan, 1–3 h on hg38), and the per-pair `msi/{pair_id}_all`
+locus detail + `_unstable` summary. The `_all`/`_unstable` protection is
+pattern-based — it
 covers these undeclared side products of `msi_paired` without an output-list
 change, so they survive every clean by design rather than by accident.
 `report/msi_cohort.tsv` BH-corrects over the per-locus counts `_all` holds.

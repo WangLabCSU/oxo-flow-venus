@@ -38,7 +38,7 @@ TOOL_META = {
     "cnvkit.py": ("CNVkit", "Talevich et al. 2016, PLoS Comput Biol"),
     "configManta": ("Manta", "Chen et al. 2016, Nat Methods"),
     "runWorkflow": ("Manta", "Chen et al. 2016, Nat Methods"),
-    "msi": ("MSIsensor", "Niu et al. 2014, Bioinformatics"),
+    "msi": ("MSIsensor-pro", "Jia et al. 2020, Genomics Proteomics Bioinformatics"),
     "signature": ("in-house SBS96 NNLS", "Alexandrov et al. 2020, Nature (COSMIC v3.1 profiles)"),
     "STAR": ("STAR", "Dobin et al. 2013, Genome Biology"),
     "featureCounts": ("featureCounts", "Liao et al. 2014, Bioinformatics"),
@@ -101,7 +101,7 @@ VERIFIED_VERSIONS = [
     ("Picard", "3.5.0", "BAM @PG record (MarkDuplicates); run log"),
     ("GATK", "4.6.2.0", "BAM @PG record (ApplyBQSR); run log jar banner"),
     ("Manta", "1.6.0", "run log (runWorkflow banner)"),
-    ("MSIsensor", "1.3.0", "bioconda env probe"),
+    ("MSIsensor-pro", "1.3.0", "bioconda env probe"),
     ("CNVkit", "0.9.14", "cnv run log"),
     ("ASCAT", "3.2.0", "pixi env (bioconda)"),
     ("alleleCounter", "4.3.0", "pixi env (cancerit-allelecount)"),
@@ -170,7 +170,7 @@ def _key_hit(tok: str, key: str) -> bool:
     (``msi_frameshift_join.py``, ``report/msi_cohort.tsv``). Raising the bar
     only for ``_`` continuations is what keeps the 3-char key ``msi`` from
     matching every ``msi_*`` artifact — without it, seven rules (5 report +
-    1 clinical + 1 neoantigen) were mislabelled MSIsensor/Niu et al. in the
+    1 clinical + 1 neoantigen) were mislabelled MSIsensor-pro in the
     methods table (20261211 audit).
     """
     if not tok:
