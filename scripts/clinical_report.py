@@ -272,14 +272,14 @@ ASCAT_INTERP = (
 )
 
 MSI_HEADER = (
-    "Microsatellite instability was called with **MSIsensor-msi 1.3.0** on "
-    "paired WGS. The table reports both the pipeline's own summary and a "
-    "**Benjamini-Hochberg recomputation** performed by this pipeline from "
-    "the raw per-site output.\n"
+    "Microsatellite instability was called with **MSIsensor-pro 1.3.0** "
+    "(`msi` paired mode) on paired WGS. The table reports both the "
+    "pipeline's own summary and a **Benjamini-Hochberg recomputation** "
+    "performed by this pipeline from the raw per-site output.\n"
 )
 
 MSI_NOT_RUN = (
-    "_MSI: not run in this cohort — MSIsensor requires a matched-normal "
+    "_MSI: not run in this cohort — MSIsensor-pro requires a matched-normal "
     "baseline, which a tumor-only cohort does not provide "
     "(see README \"Tumor-only cohorts\")._\n"
 )
@@ -292,7 +292,7 @@ def msi_notes(rows: list[dict[str, str]]) -> str:
     sat = sorted({r.get("sample", "") for r in rows
                   if str(r.get("uint16_saturated", "")).lower() == "true"})
     parts = [
-        "**Known MSIsensor counting bug, corrected here:** MSIsensor v1.3.0 "
+        "**Known MSIsensor-pro counting bug, corrected here:** MSIsensor-pro v1.3.0 "
         "stores each site's rank in a uint16 while computing FDR, so above "
         "65,535 sites the rank wraps and the reported unstable-site count "
         "saturates (visible as exactly 65,535 = 2^16-1). The BH "
@@ -309,8 +309,8 @@ def msi_notes(rows: list[dict[str, str]]) -> str:
                    or r.get("msi_status_wes") == "MSI-H"})
     parts.append(
         "**Cutoffs are convention-dependent:** the 3.5% threshold is the "
-        "WGS-era msisensor convention (Niu et al. 2014, *Sci Rep*); "
-        "WES/panel practice commonly uses ≥15% (msisensor-pro and clinical "
+        "WGS-era MSIsensor convention (Niu et al. 2014, *Bioinformatics*); "
+        "WES/panel practice commonly uses ≥15% (MSIsensor-pro and clinical "
         "assays). "
         + (
             f"Samples flagged MSI-H under either convention: "

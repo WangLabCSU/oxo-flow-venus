@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Collect MSI calls into one cohort table, correcting the MSIsensor uint16 bug.
+"""Collect MSI calls into one cohort table, correcting the MSIsensor-pro uint16 bug.
 
-MSIsensor-msi (v1.3.0) stores each site's rank in a uint16 inside
+MSIsensor-pro (v1.3.0, `msi` command) stores each site's rank in a uint16 inside
 calculateFDR; once a pair has >65535 ranked sites the rank wraps and the
 reported "Number_of_Unstable_Sites" is a truncated artifact (e.g. exactly
 65,535 = 2^16-1). The fix is to recompute a proper Benjamini-Hochberg FDR
@@ -10,12 +10,12 @@ p-sorted, so unstable_bh = #{ q_i <= 0.05 } with
 q_i = min_{j >= i} min(1, p_j * N / j).
 
 Inputs arrive as ONE list mixing two file families (partitioned by name):
-  deliver/<pair>.msi.tsv  - the msisensor summary as delivered
+  deliver/<pair>.msi.tsv  - the MSIsensor-pro summary as delivered
   msi/<pair>_all          - raw per-site table (header + p-sorted rows)
 
 Output columns: sample, raw_total_sites, summary_total_sites,
 reported_unstable, reported_pct, bh_unstable, bh_pct, unstable_delta,
-uint16_saturated, msi_status_wgs (3.5% cutoff, Niu et al. 2014),
+uint16_saturated, msi_status_wgs (3.5% cutoff, Niu et al. 2014, Bioinformatics),
 msi_status_wes (15% cutoff, WES/panel convention).
 """
 from __future__ import annotations
@@ -25,7 +25,7 @@ import csv
 import sys
 from pathlib import Path
 
-WGS_CUTOFF_PCT = 3.5   # Niu et al. 2014, Sci Rep (WGS msisensor legacy)
+WGS_CUTOFF_PCT = 3.5   # Niu et al. 2014, Bioinformatics (WGS MSIsensor legacy)
 WES_CUTOFF_PCT = 15.0  # WES/panel convention
 SATURATION = 65535     # 2^16 - 1
 
@@ -42,7 +42,7 @@ def bh_unstable_count(p_values: list[float]) -> int:
 
 
 def read_summary(path: Path) -> tuple[str, str, str]:
-    """Return (total, unstable, pct) from the 3-column msisensor summary."""
+    """Return (total, unstable, pct) from the 3-column MSIsensor-pro summary."""
     lines = path.read_text().splitlines()
     if not lines:
         return "", "", ""

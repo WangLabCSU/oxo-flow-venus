@@ -2,7 +2,7 @@
 """Offline tests for collect_msi (issue #33 N9).
 
 Covers the BH recompute from per-site p-values, the uint16 saturation flag
-(MSIsensor-msi v1.3.0 rank wrap at 65535), pair matching by file name,
+(MSIsensor-pro v1.3.0 rank wrap at 65535), pair matching by file name,
 unmatched-input warnings, cutoff classification (WGS 3.5% / WES 15%), and
 malformed per-site row handling.
 

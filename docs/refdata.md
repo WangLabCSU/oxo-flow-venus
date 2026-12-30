@@ -39,7 +39,7 @@ scripts/verify_refdata.sh venus.oxoflow
 | dnbc4tools reference | `scrna_reference`, `scrna_bin` | vendor bundle | §6 |
 | CNVkit tumor-only reference | `cnv_reference` | optional, not deployed | §7 |
 | ASCAT G1000 hg38 WGS set | `ascat_refdir` | ASCAT 3.2 / Zenodo 14008443 | §8 |
-| MSIsensor reference list | (derived) | generated per run | §9 |
+| MSIsensor-pro reference list | (derived) | generated per run | §9 |
 | Clinical KB (CIViC + ClinVar) | `civic_*_tsv`, `clinvar_vcf` | CIViC monthly + ClinVar weekly | §10 |
 | Neoantigen references/tools | `vep_perl_cache`, `vep_plugins_dir`, `mhcflurry_data_dir`, `prime_dir`, `mixmhcpred_dir`, `bigmhc_shim_dir` | VEP 113 layout / MHCflurry 2.x / PRIME 2.1 / MixMHCpred 3.0 / BigMHC 1.0.1 | §11 |
 | ecDNA / AmpliconSuite data repo | `aa_data_repo` | suite install.sh bundle | §12 |
@@ -192,7 +192,7 @@ ASCAT rules pass via `--gc`/`--rt`.
   gate — a truncated/concatenated variable-length download can pass a size
   glance and fail later inside ASCAT.
 
-## 9. MSIsensor reference list — derived, not downloaded
+## 9. MSIsensor-pro reference list — derived, not downloaded
 
 `msi_paired` generates the microsatellite locus list per cohort from the
 genome FASTA with `msisensor-pro scan -d $genome_fa` (rule `msisensor_scan`,

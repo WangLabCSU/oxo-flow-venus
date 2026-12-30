@@ -18,7 +18,7 @@ The pipeline is architecturally sound: the when-gate discipline is complete
 pair, verified programmatically), the config surface has no ghost keys, and
 the delivered-analysis chain (Mutect2 scatter → FilterMutectCalls → VEP →
 MAF → TMB/signature/clinical) is internally consistent end to end, with tool
-parameters matching GATK/CNVkit/ASCAT/MSIsensor documented practice. The
+parameters matching GATK/CNVkit/ASCAT/MSIsensor-pro documented practice. The
 audit found **no blocker** for the default paired-cohort run, **three
 reliability defects that were fixed in place** (a checkpoint-reading race
 that can nondeterministically drop the clinical module from the report's
@@ -77,7 +77,7 @@ recommended follow-up (not fixed here, with the reason).
 4. **`run_bqsr=false` is a dead end advertised as an example** — `bqsr` is
    gated `config.run_bqsr == 'true' && wildcard.assay == 'wgs'` with no
    companion rule, while every consumer (Mutect2, Manta, CNVkit, ASCAT,
-   MSIsensor, AmpliconSuite, SpecHLA) hard-wires
+   MSIsensor-pro, AmpliconSuite, SpecHLA) hard-wires
    `bqsr/{sample}/{sample}.bqsr.bam(.bai)`. The README's override example
    literally suggested `--arg run_bqsr=false`, which yields a DAG with no
    producer for the entire somatic chain. **Fixed (guardrail)**: warning in

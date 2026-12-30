@@ -151,8 +151,8 @@ def write_md(path: str, rows: list[dict], strong_nm: str,
         "- `msi_status_wgs` applies the 3.5% BH-corrected unstable-site"
         " cutoff (Niu et al. 2014, WGS); `msi_status_wes` the 15% WES/panel"
         " convention. Both are recomputed from raw per-site p-values by"
-        " `collect_msi.py`, which also corrects the MSIsensor uint16 rank"
-        " saturation (>65,535 sites).",
+        " `collect_msi.py`, which also corrects the MSIsensor-pro uint16"
+        " rank saturation (>65,535 sites).",
         f"Missing values are the explicit sentinel `{NOT_AVAILABLE}` --"
         " never a silent blank.",
         "",
